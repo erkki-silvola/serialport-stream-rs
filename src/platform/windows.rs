@@ -602,7 +602,7 @@ impl PlatformWrite {
     /// never leaves the kernel reading a freed slice. Stays `Pending` until the overlapped
     /// `WriteFile` completes.
     ///
-    /// The copy is likely conservative: async runtimes typically retry with the same buffer, and
+    /// The copy is likely conservative: async runtimes retry with the same buffer, and
     /// most drivers copy the data on submission anyway.
     pub fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         let handle = self.write_port.raw();

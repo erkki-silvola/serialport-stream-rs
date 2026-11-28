@@ -2,8 +2,10 @@
 use std::io::Read;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
+#[cfg(feature = "stream")]
+use std::os::fd::AsRawFd;
 use std::os::fd::BorrowedFd;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -107,7 +109,7 @@ pub struct PlatformSettings(OwnedFd);
 
 impl PlatformSettings {
     pub fn set_baud_rate(&self, baud_rate: u32) -> std::io::Result<()> {
-        serial::set_baud_rate(self.0.as_raw_fd(), baud_rate)
+        serial::set_baud_rate(self.0.as_fd(), baud_rate)
     }
 }
 
@@ -137,7 +139,7 @@ impl Drop for PlatformWrite {
         // note specially on linux if there was a large write -> then drop, the fd will hang until bytes are written
         // therefore we need to drain/clear the output for better system responsiveness
         //
-        let _ = serial::clear(self.flush_fd.as_raw_fd(), crate::ClearBuffer::Output);
+        let _ = serial::clear(self.flush_fd.as_fd(), crate::ClearBuffer::Output);
     }
 }
 
@@ -148,18 +150,17 @@ impl PlatformStream {
     ) -> Result<Self, std::io::Error> {
         let port = serial::open_port(&builder)?;
         if let Some(buffer) = builder.clear_buffer {
-            serial::clear(port.as_raw_fd(), buffer)?;
+            serial::clear(port.as_fd(), buffer)?;
         }
-        let port_fd = port.as_fd();
         #[cfg(not(feature = "stream"))]
-        let read_fd = serial::dup_clone_exec(port_fd)?;
-        let write_fd = serial::dup_clone_exec(port_fd)?;
-        let flush_fd = serial::dup_clone_exec(port_fd)?;
-        let settings_fd = serial::dup_clone_exec(port_fd)?;
+        let read_fd = port.try_clone()?;
+        let write_fd = port.try_clone()?;
+        let flush_fd = port.try_clone()?;
+        let settings_fd = port.try_clone()?;
         #[cfg(not(feature = "stream"))]
         let read_async = Async::new_nonblocking(SerialRead(read_fd))?;
         #[cfg(feature = "stream")]
-        let stream_read_fd = serial::dup_clone_exec(port_fd)?;
+        let stream_read_fd = port.try_clone()?;
         let write_async = Async::new_nonblocking(SerialWrite(write_fd))?;
         drop(port);
 
@@ -312,7 +313,16 @@ impl PlatformRead {
                 PollFd::new(cancel_fd.as_fd(), PollFlags::POLLIN),
             ];
 
-            let poll_result = poll(&mut poll_fds, nix::poll::PollTimeout::NONE)?;
+            let poll_result = match poll(&mut poll_fds, nix::poll::PollTimeout::NONE) {
+                Ok(n) => n,
+                Err(Errno::EINTR) => {
+                    // rare that we would hit this, just log and continue
+                    #[cfg(feature = "tracing")]
+                    tracing::info!("EINTR for poll");
+                    continue;
+                }
+                Err(e) => return Err(std::io::Error::from(e)),
+            };
             assert!(poll_result != 0);
 
             if poll_fds[1]
@@ -322,7 +332,8 @@ impl PlatformRead {
                 return Ok(());
             }
 
-            let read_poll = poll_fds[0].revents().unwrap();
+            // could just unwrap, [0] should always have events after [1] check
+            let read_poll = poll_fds[0].revents().unwrap_or(PollFlags::empty());
             if read_poll.contains(PollFlags::POLLIN) {
                 purge_pending_data(&mut buffer)?;
             } else {
@@ -335,19 +346,13 @@ impl PlatformRead {
 impl PlatformWrite {
     pub fn flush_tx_unblocked(&self) -> blocking::Task<std::io::Result<()>> {
         let fd = self.flush_fd.clone();
-        blocking::unblock(move || serial::flush_output(fd.as_raw_fd()))
+        blocking::unblock(move || serial::flush_output(fd.as_fd()))
     }
 
-    /// Writes from `buf` without copying. On `Pending`, `async_io` retries from the same slice
-    /// after `EAGAIN`; callers must repoll with the same unsent bytes until `Ready`.
+    /// Writes from `buf` without copying.
     /// `futures` / Tokio `write` and `write_all` keep the same `&[u8]` across `Pending` polls per
     /// chunk.
     pub fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.write_async).poll_write(cx, buf)
     }
 }
-
-unsafe impl Send for PlatformRead {}
-unsafe impl Sync for PlatformRead {}
-unsafe impl Send for PlatformWrite {}
-unsafe impl Sync for PlatformWrite {}

@@ -1,11 +1,10 @@
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::os::unix::io::RawFd;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use nix::errno::Errno;
-use nix::fcntl::{fcntl, open, FcntlArg, OFlag};
+use nix::fcntl::{open, OFlag};
 use nix::libc;
 use nix::sys::stat::Mode;
 use nix::sys::termios;
@@ -31,11 +30,6 @@ type Termios = libc::termios;
 #[cfg(target_os = "macos")]
 const IOSSIOSPEED: libc::c_ulong = 0x8004_5402;
 
-pub fn dup_clone_exec(fd: BorrowedFd<'_>) -> io::Result<OwnedFd> {
-    let raw = fcntl(fd, FcntlArg::F_DUPFD_CLOEXEC(0))?;
-    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
-}
-
 pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
     let path = Path::new(&builder.path);
     let fd = open(
@@ -54,14 +48,14 @@ pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
     unsafe { libc::cfmakeraw(&mut termios) };
     Errno::result(unsafe { libc::tcsetattr(raw, libc::TCSANOW, &termios) })?;
 
-    apply_line_settings(raw, builder)?;
+    apply_line_settings(fd.as_fd(), builder)?;
 
-    let _ = set_data_terminal_ready(raw, builder.dtr_on_open);
+    let _ = set_data_terminal_ready(fd.as_fd(), builder.dtr_on_open);
 
     Ok(fd)
 }
 
-fn apply_line_settings(fd: RawFd, builder: &SerialPortStreamBuilder) -> io::Result<()> {
+fn apply_line_settings(fd: BorrowedFd<'_>, builder: &SerialPortStreamBuilder) -> io::Result<()> {
     let mut termios = get_termios(fd)?;
     set_parity(&mut termios, builder.parity);
     set_flow_control(&mut termios, builder.flow_control);
@@ -76,45 +70,45 @@ fn apply_line_settings(fd: RawFd, builder: &SerialPortStreamBuilder) -> io::Resu
 }
 
 #[cfg(target_os = "linux")]
-pub fn set_baud_rate(fd: RawFd, baud_rate: u32) -> io::Result<()> {
+pub fn set_baud_rate(fd: BorrowedFd<'_>, baud_rate: u32) -> io::Result<()> {
     let mut termios = get_termios(fd)?;
     set_baud_rate_in_termios(&mut termios, baud_rate);
     set_termios(fd, &termios)
 }
 
 #[cfg(target_os = "macos")]
-pub fn set_baud_rate(fd: RawFd, baud_rate: u32) -> io::Result<()> {
+pub fn set_baud_rate(fd: BorrowedFd<'_>, baud_rate: u32) -> io::Result<()> {
     // on macos in-flight TCSANOW fails, so only set speed
     if baud_rate > 0 {
         let speed = baud_rate as libc::speed_t;
-        Errno::result(unsafe { libc::ioctl(fd, IOSSIOSPEED, &speed) })?;
+        Errno::result(unsafe { libc::ioctl(fd.as_raw_fd(), IOSSIOSPEED, &speed) })?;
     }
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn get_termios(fd: RawFd) -> io::Result<Termios> {
+fn get_termios(fd: BorrowedFd<'_>) -> io::Result<Termios> {
     let mut termios = MaybeUninit::uninit();
-    Errno::result(unsafe { libc::ioctl(fd, libc::TCGETS2, termios.as_mut_ptr()) })?;
+    Errno::result(unsafe { libc::ioctl(fd.as_raw_fd(), libc::TCGETS2, termios.as_mut_ptr()) })?;
     Ok(unsafe { termios.assume_init() })
 }
 
 #[cfg(target_os = "macos")]
-fn get_termios(fd: RawFd) -> io::Result<Termios> {
+fn get_termios(fd: BorrowedFd<'_>) -> io::Result<Termios> {
     let mut termios = MaybeUninit::uninit();
-    Errno::result(unsafe { libc::tcgetattr(fd, termios.as_mut_ptr()) })?;
+    Errno::result(unsafe { libc::tcgetattr(fd.as_raw_fd(), termios.as_mut_ptr()) })?;
     Ok(unsafe { termios.assume_init() })
 }
 
 #[cfg(target_os = "linux")]
-fn set_termios(fd: RawFd, termios: &Termios) -> io::Result<()> {
-    Errno::result(unsafe { libc::ioctl(fd, libc::TCSETS2, termios) })?;
+fn set_termios(fd: BorrowedFd<'_>, termios: &Termios) -> io::Result<()> {
+    Errno::result(unsafe { libc::ioctl(fd.as_raw_fd(), libc::TCSETS2, termios) })?;
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn set_termios(fd: RawFd, termios: &Termios) -> io::Result<()> {
-    Errno::result(unsafe { libc::tcsetattr(fd, libc::TCSANOW, termios) })?;
+fn set_termios(fd: BorrowedFd<'_>, termios: &Termios) -> io::Result<()> {
+    Errno::result(unsafe { libc::tcsetattr(fd.as_raw_fd(), libc::TCSANOW, termios) })?;
     Ok(())
 }
 
@@ -182,33 +176,31 @@ fn set_stop_bits(termios: &mut Termios, stop_bits: StopBits) {
     }
 }
 
-fn set_data_terminal_ready(fd: RawFd, state: bool) -> io::Result<()> {
+fn set_data_terminal_ready(fd: BorrowedFd<'_>, state: bool) -> io::Result<()> {
     let request = if state {
         libc::TIOCMBIS
     } else {
         libc::TIOCMBIC
     };
     let bits: libc::c_int = libc::TIOCM_DTR;
-    Errno::result(unsafe { libc::ioctl(fd, request, &bits) })?;
+    Errno::result(unsafe { libc::ioctl(fd.as_raw_fd(), request, &bits) })?;
     Ok(())
 }
 
-pub fn clear(fd: RawFd, buffer: ClearBuffer) -> io::Result<()> {
+pub fn clear(fd: BorrowedFd<'_>, buffer: ClearBuffer) -> io::Result<()> {
     let arg = match buffer {
         ClearBuffer::Input => FlushArg::TCIFLUSH,
         ClearBuffer::Output => FlushArg::TCOFLUSH,
         ClearBuffer::All => FlushArg::TCIOFLUSH,
     };
-    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
-    termios::tcflush(borrowed, arg).map_err(io::Error::from)
+    termios::tcflush(fd, arg).map_err(io::Error::from)
 }
 
 /// Waits until all written output has been transmitted (`tcdrain`).
-pub fn flush_output(fd: RawFd) -> io::Result<()> {
-    let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+pub fn flush_output(fd: BorrowedFd<'_>) -> io::Result<()> {
     const MAX_ATTEMPTS: u32 = 3;
     for attempt in 1..=MAX_ATTEMPTS {
-        match termios::tcdrain(borrowed) {
+        match termios::tcdrain(fd) {
             Ok(()) => return Ok(()),
             Err(Errno::EINTR) if attempt < MAX_ATTEMPTS => {
                 #[cfg(feature = "tracing")]

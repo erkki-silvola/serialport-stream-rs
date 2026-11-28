@@ -31,7 +31,7 @@ type Termios = libc::termios;
 #[cfg(target_os = "macos")]
 const IOSSIOSPEED: libc::c_ulong = 0x8004_5402;
 
-pub fn dup_cloexec(fd: BorrowedFd<'_>) -> io::Result<OwnedFd> {
+pub fn dup_clone_exec(fd: BorrowedFd<'_>) -> io::Result<OwnedFd> {
     let raw = fcntl(fd, FcntlArg::F_DUPFD_CLOEXEC(0))?;
     Ok(unsafe { OwnedFd::from_raw_fd(raw) })
 }

@@ -152,14 +152,14 @@ impl PlatformStream {
         }
         let port_fd = port.as_fd();
         #[cfg(not(feature = "stream"))]
-        let read_fd = serial::dup_cloexec(port_fd)?;
-        let write_fd = serial::dup_cloexec(port_fd)?;
-        let flush_fd = serial::dup_cloexec(port_fd)?;
-        let settings_fd = serial::dup_cloexec(port_fd)?;
+        let read_fd = serial::dup_clone_exec(port_fd)?;
+        let write_fd = serial::dup_clone_exec(port_fd)?;
+        let flush_fd = serial::dup_clone_exec(port_fd)?;
+        let settings_fd = serial::dup_clone_exec(port_fd)?;
         #[cfg(not(feature = "stream"))]
         let read_async = Async::new_nonblocking(SerialRead(read_fd))?;
         #[cfg(feature = "stream")]
-        let stream_read_fd = serial::dup_cloexec(port_fd)?;
+        let stream_read_fd = serial::dup_clone_exec(port_fd)?;
         let write_async = Async::new_nonblocking(SerialWrite(write_fd))?;
         drop(port);
 

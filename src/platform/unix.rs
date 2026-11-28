@@ -2,10 +2,11 @@
 use std::io::Read;
 use std::io::{self, Write};
 use std::os::fd::AsFd;
-use std::os::fd::BorrowedFd;
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::pin::Pin;
 #[cfg(feature = "stream")]
+use std::os::fd::AsRawFd;
+use std::os::fd::BorrowedFd;
+use std::os::fd::OwnedFd;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
@@ -17,10 +18,9 @@ use nix::errno::Errno;
 
 #[cfg(feature = "stream")]
 use nix::libc::{c_int, ioctl, FIONREAD};
+
 #[cfg(feature = "stream")]
 use nix::poll::{poll, PollFd, PollFlags};
-#[cfg(feature = "stream")]
-use std::sync::mpsc;
 
 #[cfg(feature = "stream")]
 use crate::EventsInnerRead;
@@ -82,12 +82,6 @@ impl AsFd for SerialWrite {
 
 unsafe impl async_io::IoSafe for SerialWrite {}
 
-#[cfg(feature = "stream")]
-#[derive(Debug)]
-struct UnixInner {
-    cancel_pipe: (OwnedFd, OwnedFd),
-}
-
 #[derive(Debug)]
 pub struct PlatformRead {
     #[cfg(not(feature = "stream"))]
@@ -97,15 +91,17 @@ pub struct PlatformRead {
     #[cfg(feature = "stream")]
     read_inner: Arc<EventsInnerRead>,
     #[cfg(feature = "stream")]
-    unix_inner: UnixInner,
-    #[cfg(feature = "stream")]
     read_fd: Option<OwnedFd>,
+    #[cfg(feature = "stream")]
+    cancel_rx: Option<OwnedFd>,
+    #[cfg(feature = "stream")]
+    cancel_tx: Option<OwnedFd>,
 }
 
 #[derive(Debug)]
 pub struct PlatformWrite {
     write_async: Async<SerialWrite>,
-    flush_fd: OwnedFd,
+    flush_fd: Arc<OwnedFd>,
 }
 
 #[derive(Debug)]
@@ -113,7 +109,7 @@ pub struct PlatformSettings(OwnedFd);
 
 impl PlatformSettings {
     pub fn set_baud_rate(&self, baud_rate: u32) -> std::io::Result<()> {
-        serial::set_baud_rate(self.0.as_raw_fd(), baud_rate)
+        serial::set_baud_rate(self.0.as_fd(), baud_rate)
     }
 }
 
@@ -128,19 +124,11 @@ impl Drop for PlatformRead {
     fn drop(&mut self) {
         #[cfg(feature = "stream")]
         {
-            let read_running = self
-                .read_thread_handle
-                .as_ref()
-                .is_some_and(|handle| !handle.is_finished());
-            if read_running {
-                let fd = self.unix_inner.cancel_pipe.1.as_fd();
-                assert_eq!(nix::unistd::write(fd, &[1u8]).unwrap(), 1);
+            if let Some(cancel_tx) = self.cancel_tx.take() {
+                let _ = nix::unistd::write(&cancel_tx, &[1u8]);
             }
-
             if let Some(handle) = self.read_thread_handle.take() {
-                if !handle.is_finished() {
-                    handle.join().unwrap();
-                }
+                let _ = handle.join();
             }
         }
     }
@@ -151,7 +139,7 @@ impl Drop for PlatformWrite {
         // note specially on linux if there was a large write -> then drop, the fd will hang until bytes are written
         // therefore we need to drain/clear the output for better system responsiveness
         //
-        let _ = serial::clear(self.flush_fd.as_raw_fd(), crate::ClearBuffer::Output);
+        let _ = serial::clear(self.flush_fd.as_fd(), crate::ClearBuffer::Output);
     }
 }
 
@@ -162,23 +150,22 @@ impl PlatformStream {
     ) -> Result<Self, std::io::Error> {
         let port = serial::open_port(&builder)?;
         if let Some(buffer) = builder.clear_buffer {
-            serial::clear(port.as_raw_fd(), buffer)?;
+            serial::clear(port.as_fd(), buffer)?;
         }
-        let port_fd = port.as_fd();
         #[cfg(not(feature = "stream"))]
-        let read_fd = nix::unistd::dup(port_fd)?;
-        let write_fd = nix::unistd::dup(port_fd)?;
-        let flush_fd = nix::unistd::dup(port_fd)?;
-        let settings_fd = nix::unistd::dup(port_fd)?;
+        let read_fd = port.try_clone()?;
+        let write_fd = port.try_clone()?;
+        let flush_fd = port.try_clone()?;
+        let settings_fd = port.try_clone()?;
         #[cfg(not(feature = "stream"))]
         let read_async = Async::new_nonblocking(SerialRead(read_fd))?;
         #[cfg(feature = "stream")]
-        let stream_read_fd = Some(nix::unistd::dup(port_fd)?);
+        let stream_read_fd = port.try_clone()?;
         let write_async = Async::new_nonblocking(SerialWrite(write_fd))?;
         drop(port);
 
         #[cfg(feature = "stream")]
-        let cancel_pipe = nix::unistd::pipe().unwrap();
+        let (cancel_rx, cancel_tx) = nix::unistd::pipe()?;
 
         Ok(Self {
             read: PlatformRead {
@@ -189,13 +176,15 @@ impl PlatformStream {
                 #[cfg(feature = "stream")]
                 read_inner,
                 #[cfg(feature = "stream")]
-                unix_inner: UnixInner { cancel_pipe },
+                read_fd: Some(stream_read_fd),
                 #[cfg(feature = "stream")]
-                read_fd: stream_read_fd,
+                cancel_rx: Some(cancel_rx),
+                #[cfg(feature = "stream")]
+                cancel_tx: Some(cancel_tx),
             },
             write: PlatformWrite {
                 write_async,
-                flush_fd,
+                flush_fd: Arc::new(flush_fd),
             },
             settings: PlatformSettings(settings_fd),
         })
@@ -256,9 +245,9 @@ impl PlatformRead {
     pub fn start_read_thread(&mut self) {
         assert!(self.read_thread_handle.is_none());
 
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         let read_inner_cloned = self.read_inner.clone();
-        let cancel_fd = self.unix_inner.cancel_pipe.0.as_raw_fd();
+        let cancel_fd = self.cancel_rx.take().unwrap();
         let read_fd = self.read_fd.take().unwrap();
 
         self.read_thread_handle = Some(std::thread::spawn(move || {
@@ -283,19 +272,17 @@ impl PlatformRead {
 
     #[cfg(feature = "stream")]
     fn receive_thread(
-        read_inner: &Arc<EventsInnerRead>,
+        read_inner: &EventsInnerRead,
         read_fd: OwnedFd,
-        cancel_fd: i32,
+        cancel_fd: OwnedFd,
     ) -> std::io::Result<()> {
-        let read_fd_raw = read_fd.as_raw_fd();
         let mut buffer = Vec::with_capacity(1024);
 
         let purge_pending_data = |buffer: &mut Vec<u8>| -> std::io::Result<()> {
-            let borrowed_fd = unsafe { BorrowedFd::borrow_raw(read_fd_raw) };
-            let bytes_count = Self::bytes_to_read_fd(borrowed_fd)?;
+            let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd())?;
             if bytes_count > 0 {
                 buffer.resize(bytes_count as usize, 0);
-                let did_read = match nix::unistd::read(borrowed_fd, buffer) {
+                let did_read = match nix::unistd::read(read_fd.as_fd(), buffer) {
                     Ok(n) => n,
                     Err(Errno::EAGAIN) => {
                         #[cfg(feature = "tracing")]
@@ -321,14 +308,21 @@ impl PlatformRead {
         purge_pending_data(&mut buffer)?;
 
         loop {
-            let read_fd_ = unsafe { BorrowedFd::borrow_raw(read_fd_raw) };
-            let cancel_fd_ = unsafe { BorrowedFd::borrow_raw(cancel_fd) };
             let mut poll_fds = [
-                PollFd::new(read_fd_, PollFlags::POLLIN),
-                PollFd::new(cancel_fd_, PollFlags::POLLIN),
+                PollFd::new(read_fd.as_fd(), PollFlags::POLLIN),
+                PollFd::new(cancel_fd.as_fd(), PollFlags::POLLIN),
             ];
 
-            let poll_result = poll(&mut poll_fds, nix::poll::PollTimeout::NONE)?;
+            let poll_result = match poll(&mut poll_fds, nix::poll::PollTimeout::NONE) {
+                Ok(n) => n,
+                Err(Errno::EINTR) => {
+                    // rare that we would hit this, just log and continue
+                    #[cfg(feature = "tracing")]
+                    tracing::info!("EINTR for poll");
+                    continue;
+                }
+                Err(e) => return Err(std::io::Error::from(e)),
+            };
             assert!(poll_result != 0);
 
             if poll_fds[1]
@@ -338,12 +332,12 @@ impl PlatformRead {
                 return Ok(());
             }
 
-            if let Some(read_poll) = poll_fds[0].revents() {
-                if read_poll.contains(PollFlags::POLLIN) {
-                    purge_pending_data(&mut buffer)?;
-                } else {
-                    return Err(std::io::Error::other("read fd events != POLLIN"));
-                }
+            // could just unwrap, [0] should always have events after [1] check
+            let read_poll = poll_fds[0].revents().unwrap_or(PollFlags::empty());
+            if read_poll.contains(PollFlags::POLLIN) {
+                purge_pending_data(&mut buffer)?;
+            } else {
+                return Err(std::io::Error::other("read fd events != POLLIN"));
             }
         }
     }
@@ -351,20 +345,14 @@ impl PlatformRead {
 
 impl PlatformWrite {
     pub fn flush_tx_unblocked(&self) -> blocking::Task<std::io::Result<()>> {
-        let fd = self.flush_fd.as_raw_fd();
-        blocking::unblock(move || serial::flush_output(fd))
+        let fd = self.flush_fd.clone();
+        blocking::unblock(move || serial::flush_output(fd.as_fd()))
     }
 
-    /// Writes from `buf` without copying. On `Pending`, `async_io` retries from the same slice
-    /// after `EAGAIN`; callers must repoll with the same unsent bytes until `Ready`.
+    /// Writes from `buf` without copying.
     /// `futures` / Tokio `write` and `write_all` keep the same `&[u8]` across `Pending` polls per
     /// chunk.
     pub fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         Pin::new(&mut self.write_async).poll_write(cx, buf)
     }
 }
-
-unsafe impl Send for PlatformRead {}
-unsafe impl Sync for PlatformRead {}
-unsafe impl Send for PlatformWrite {}
-unsafe impl Sync for PlatformWrite {}

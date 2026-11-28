@@ -15,17 +15,16 @@ use futures::io::AsyncWrite as _;
 use nix::errno::Errno;
 
 #[cfg(feature = "stream")]
-use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+use nix::libc::{c_int, ioctl, FIONREAD};
+
+#[cfg(feature = "stream")]
+use nix::poll::{poll, PollFd, PollFlags};
 
 #[cfg(feature = "stream")]
 use crate::EventsInnerRead;
 use crate::SerialPortStreamBuilder;
 
 mod serial;
-
-fn disconnected() -> io::Error {
-    io::Error::new(io::ErrorKind::NotConnected, "device disconnected")
-}
 
 #[cfg(not(feature = "stream"))]
 #[derive(Debug)]
@@ -35,7 +34,10 @@ struct SerialRead(OwnedFd);
 impl Read for SerialRead {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match nix::unistd::read(self.0.as_fd(), buf) {
-            Ok(0) => Err(disconnected()),
+            Ok(0) => Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "device disconnected",
+            )),
             Ok(n) => Ok(n),
             Err(Errno::EAGAIN) => Err(io::ErrorKind::WouldBlock.into()),
             Err(e) => Err(e.into()),
@@ -240,16 +242,31 @@ impl PlatformRead {
 
     #[cfg(feature = "stream")]
     pub fn start_read_thread(&mut self) {
-        let (Some(read_fd), Some(cancel_fd)) = (self.read_fd.take(), self.cancel_rx.take()) else {
-            return;
-        };
-        let read_inner = self.read_inner.clone();
+        assert!(self.read_thread_handle.is_none());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let read_inner_cloned = self.read_inner.clone();
+        let cancel_fd = self.cancel_rx.take().unwrap();
+        let read_fd = self.read_fd.take().unwrap();
+
         self.read_thread_handle = Some(std::thread::spawn(move || {
-            if let Err(err) = Self::receive_thread(&read_inner, read_fd, cancel_fd) {
-                *read_inner.stream_error.lock().unwrap() = Some(err);
-                read_inner.waker.wake();
+            tx.send(0).unwrap();
+            if let Err(err) = Self::receive_thread(&read_inner_cloned, read_fd, cancel_fd) {
+                *read_inner_cloned.stream_error.lock().unwrap() = Some(err);
+                read_inner_cloned.waker.wake();
             }
         }));
+        rx.recv().expect("Failed to start thread");
+    }
+
+    #[cfg(feature = "stream")]
+    fn bytes_to_read_fd(fd: BorrowedFd<'_>) -> std::io::Result<u32> {
+        let mut count: c_int = 0;
+        let ret = unsafe { ioctl(fd.as_raw_fd(), FIONREAD, &mut count) };
+        if ret == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(count.max(0) as u32)
     }
 
     #[cfg(feature = "stream")]
@@ -258,45 +275,58 @@ impl PlatformRead {
         read_fd: OwnedFd,
         cancel_fd: OwnedFd,
     ) -> std::io::Result<()> {
-        let mut buffer = [0u8; 4096];
+        let mut buffer = Vec::with_capacity(1024);
+
+        let purge_pending_data = |buffer: &mut Vec<u8>| -> std::io::Result<()> {
+            let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd())?;
+            if bytes_count > 0 {
+                buffer.resize(bytes_count as usize, 0);
+                let did_read = match nix::unistd::read(read_fd.as_fd(), buffer) {
+                    Ok(n) => n,
+                    Err(Errno::EAGAIN) => {
+                        #[cfg(feature = "tracing")]
+                        tracing::info!("EAGAIN for read");
+                        0
+                    }
+                    Err(e) => return Err(std::io::Error::from(e)),
+                };
+                if did_read > 0 {
+                    buffer.truncate(did_read);
+                    read_inner
+                        .in_buffer
+                        .lock()
+                        .unwrap()
+                        .extend_from_slice(buffer);
+                    buffer.clear();
+                    read_inner.waker.wake();
+                }
+            }
+            Ok(())
+        };
+
+        purge_pending_data(&mut buffer)?;
+
         loop {
             let mut poll_fds = [
                 PollFd::new(read_fd.as_fd(), PollFlags::POLLIN),
                 PollFd::new(cancel_fd.as_fd(), PollFlags::POLLIN),
             ];
-            match poll(&mut poll_fds, PollTimeout::NONE) {
-                Ok(_) => {}
-                Err(e) => return Err(e.into()),
-            }
+
+            let poll_result = poll(&mut poll_fds, nix::poll::PollTimeout::NONE)?;
+            assert!(poll_result != 0);
 
             if poll_fds[1]
                 .revents()
-                .is_some_and(|events| !events.is_empty())
+                .is_some_and(|events| events.contains(PollFlags::POLLIN))
             {
                 return Ok(());
             }
 
-            let Some(events) = poll_fds[0].revents() else {
-                continue;
-            };
-            if events.contains(PollFlags::POLLIN) {
-                match nix::unistd::read(read_fd.as_fd(), &mut buffer) {
-                    Ok(0) => return Err(disconnected()),
-                    Ok(n) => {
-                        read_inner
-                            .in_buffer
-                            .lock()
-                            .unwrap()
-                            .extend_from_slice(&buffer[..n]);
-                        read_inner.waker.wake();
-                    }
-                    Err(Errno::EAGAIN) => {}
-                    Err(e) => return Err(e.into()),
-                }
-            } else if events
-                .intersects(PollFlags::POLLHUP | PollFlags::POLLERR | PollFlags::POLLNVAL)
-            {
-                return Err(disconnected());
+            let read_poll = poll_fds[0].revents().unwrap();
+            if read_poll.contains(PollFlags::POLLIN) {
+                purge_pending_data(&mut buffer)?;
+            } else {
+                return Err(std::io::Error::other("read fd events != POLLIN"));
             }
         }
     }
@@ -316,3 +346,8 @@ impl PlatformWrite {
         Pin::new(&mut self.write_async).poll_write(cx, buf)
     }
 }
+
+unsafe impl Send for PlatformRead {}
+unsafe impl Sync for PlatformRead {}
+unsafe impl Send for PlatformWrite {}
+unsafe impl Sync for PlatformWrite {}

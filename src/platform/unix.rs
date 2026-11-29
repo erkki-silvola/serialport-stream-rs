@@ -278,6 +278,30 @@ impl PlatformRead {
         let mut buffer = Vec::with_capacity(1024);
 
         loop {
+            let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd()).unwrap();
+            if bytes_count > 0 {
+                buffer.resize(bytes_count as usize, 0);
+                let did_read = match nix::unistd::read(read_fd.as_fd(), &mut buffer) {
+                    Ok(n) => n,
+                    Err(Errno::EAGAIN) => {
+                        #[cfg(feature = "tracing")]
+                        tracing::info!("EAGAIN for read");
+                        0
+                    }
+                    Err(e) => return Err(std::io::Error::from(e)),
+                };
+                if did_read > 0 {
+                    buffer.truncate(did_read);
+                    read_inner
+                        .in_buffer
+                        .lock()
+                        .unwrap()
+                        .extend_from_slice(&buffer);
+                    buffer.clear();
+                    read_inner.waker.wake();
+                }
+            }
+
             let mut poll_fds = [
                 PollFd::new(read_fd.as_fd(), PollFlags::POLLIN),
                 PollFd::new(cancel_fd.as_fd(), PollFlags::POLLIN),
@@ -306,30 +330,8 @@ impl PlatformRead {
             let read_poll = poll_fds[0].revents().unwrap_or(PollFlags::empty());
             if read_poll.contains(PollFlags::POLLIN) {
                 // read poll may contain other flags also than POLLIN, but bytes_to_read will fail and return
-                // a meaningful error insteadof other error kind
-                let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd()).unwrap();
-                if bytes_count > 0 {
-                    buffer.resize(bytes_count as usize, 0);
-                    let did_read = match nix::unistd::read(read_fd.as_fd(), &mut buffer) {
-                        Ok(n) => n,
-                        Err(Errno::EAGAIN) => {
-                            #[cfg(feature = "tracing")]
-                            tracing::info!("EAGAIN for read");
-                            0
-                        }
-                        Err(e) => return Err(std::io::Error::from(e)),
-                    };
-                    if did_read > 0 {
-                        buffer.truncate(did_read);
-                        read_inner
-                            .in_buffer
-                            .lock()
-                            .unwrap()
-                            .extend_from_slice(&buffer);
-                        buffer.clear();
-                        read_inner.waker.wake();
-                    }
-                }
+                // a meaningful error instead of other error kind
+                continue;
             } else {
                 return Err(std::io::Error::other("read fd events != POLLIN"));
             }

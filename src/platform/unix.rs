@@ -138,7 +138,6 @@ impl Drop for PlatformWrite {
     fn drop(&mut self) {
         // note specially on linux if there was a large write -> then drop, the fd will hang until bytes are written
         // therefore we need to drain/clear the output for better system responsiveness
-        //
         let _ = serial::clear(self.flush_fd.as_fd(), crate::ClearBuffer::Output);
     }
 }
@@ -307,6 +306,7 @@ impl PlatformRead {
             let read_poll = poll_fds[0].revents().unwrap_or(PollFlags::empty());
             if read_poll.contains(PollFlags::POLLIN) {
                 // read poll may contain other flags also than POLLIN, but bytes_to_read will fail and return
+                // a meaningful error insteadof other error kind
                 let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd()).unwrap();
                 if bytes_count > 0 {
                     buffer.resize(bytes_count as usize, 0);

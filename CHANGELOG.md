@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.4] - Unreleased
+## [0.5.4] - 2026-11-30
 
 ##### Added
 
@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 * Windows: a pending write must be re-polled with the same data until it completes; polling with different data after dropping a pending write now panics instead of reporting the earlier write's completion.
 * Windows `stream` feature: the receive thread checks for shutdown before each `WaitCommEvent`, so dropping the reader stops the background thread faster.
+* Unix: supported targets are Linux (non-PowerPC) and macOS; other Unix targets (BSDs, iOS, Android, Linux PowerPC) now fail to compile with a `compile_error!`.
 
 ## [0.5.3] - 2026-11-04
 

@@ -278,7 +278,7 @@ impl PlatformRead {
         let mut buffer = Vec::with_capacity(1024);
 
         loop {
-            let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd()).unwrap();
+            let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd())?;
             if bytes_count > 0 {
                 buffer.resize(bytes_count as usize, 0);
                 let did_read = match nix::unistd::read(read_fd.as_fd(), &mut buffer) {

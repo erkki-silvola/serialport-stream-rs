@@ -138,7 +138,6 @@ impl Drop for PlatformWrite {
     fn drop(&mut self) {
         // note specially on linux if there was a large write -> then drop, the fd will hang until bytes are written
         // therefore we need to drain/clear the output for better system responsiveness
-        //
         let _ = serial::clear(self.flush_fd.as_fd(), crate::ClearBuffer::Output);
     }
 }
@@ -278,11 +277,11 @@ impl PlatformRead {
     ) -> std::io::Result<()> {
         let mut buffer = Vec::with_capacity(1024);
 
-        let purge_pending_data = |buffer: &mut Vec<u8>| -> std::io::Result<()> {
+        loop {
             let bytes_count = Self::bytes_to_read_fd(read_fd.as_fd())?;
             if bytes_count > 0 {
                 buffer.resize(bytes_count as usize, 0);
-                let did_read = match nix::unistd::read(read_fd.as_fd(), buffer) {
+                let did_read = match nix::unistd::read(read_fd.as_fd(), &mut buffer) {
                     Ok(n) => n,
                     Err(Errno::EAGAIN) => {
                         #[cfg(feature = "tracing")]
@@ -297,17 +296,12 @@ impl PlatformRead {
                         .in_buffer
                         .lock()
                         .unwrap()
-                        .extend_from_slice(buffer);
+                        .extend_from_slice(&buffer);
                     buffer.clear();
                     read_inner.waker.wake();
                 }
             }
-            Ok(())
-        };
 
-        purge_pending_data(&mut buffer)?;
-
-        loop {
             let mut poll_fds = [
                 PollFd::new(read_fd.as_fd(), PollFlags::POLLIN),
                 PollFd::new(cancel_fd.as_fd(), PollFlags::POLLIN),
@@ -335,7 +329,9 @@ impl PlatformRead {
             // could just unwrap, [0] should always have events after [1] check
             let read_poll = poll_fds[0].revents().unwrap_or(PollFlags::empty());
             if read_poll.contains(PollFlags::POLLIN) {
-                purge_pending_data(&mut buffer)?;
+                // read poll may contain other flags also than POLLIN, but bytes_to_read will fail and return
+                // a meaningful error instead of other error kind
+                continue;
             } else {
                 return Err(std::io::Error::other("read fd events != POLLIN"));
             }

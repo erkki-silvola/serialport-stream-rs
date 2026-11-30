@@ -62,10 +62,12 @@ fn apply_line_settings(fd: BorrowedFd<'_>, builder: &SerialPortStreamBuilder) ->
     set_data_bits(&mut termios, builder.data_bits);
     set_stop_bits(&mut termios, builder.stop_bits);
     #[cfg(target_os = "linux")]
-    set_baud_rate_in_termios(&mut termios, builder.baud_rate);
-    set_termios(fd, &termios)?;
+    {
+        set_baud_rate_in_termios(&mut termios, builder.baud_rate);
+        set_termios(fd, &termios)?;
+    }
     #[cfg(target_os = "macos")]
-    set_baud_rate(fd, builder.baud_rate)?;
+    set_termios(fd, &termios, builder.baud_rate)?;
     Ok(())
 }
 
@@ -93,11 +95,19 @@ fn get_termios(fd: BorrowedFd<'_>) -> io::Result<Termios> {
     Ok(unsafe { termios.assume_init() })
 }
 
+// The termios struct isn't used for storing the baud rate, but it can be affected by other
+// calls in this lib to the IOSSIOSPEED ioctl. So whenever we get this struct, make sure to
+// reset the input & output baud rates to a safe default. This is accounted for by the
+// corresponding set_termios that is mac-specific and always calls IOSSIOSPEED.
 #[cfg(target_os = "macos")]
 fn get_termios(fd: BorrowedFd<'_>) -> io::Result<Termios> {
     let mut termios = MaybeUninit::uninit();
-    Errno::result(unsafe { libc::tcgetattr(fd.as_raw_fd(), termios.as_mut_ptr()) })?;
-    Ok(unsafe { termios.assume_init() })
+    let res = unsafe { libc::tcgetattr(fd.as_raw_fd(), termios.as_mut_ptr()) };
+    nix::errno::Errno::result(res)?;
+    let mut termios = unsafe { termios.assume_init() };
+    termios.c_ispeed = libc::B9600;
+    termios.c_ospeed = libc::B9600;
+    Ok(termios)
 }
 
 #[cfg(target_os = "linux")]
@@ -107,8 +117,13 @@ fn set_termios(fd: BorrowedFd<'_>, termios: &Termios) -> io::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn set_termios(fd: BorrowedFd<'_>, termios: &Termios) -> io::Result<()> {
-    Errno::result(unsafe { libc::tcsetattr(fd.as_raw_fd(), libc::TCSANOW, termios) })?;
+fn set_termios(fd: BorrowedFd<'_>, termios: &Termios, baud_rate: u32) -> io::Result<()> {
+    let raw = fd.as_raw_fd();
+    Errno::result(unsafe { libc::tcsetattr(raw, libc::TCSANOW, termios) })?;
+    if baud_rate > 0 {
+        let speed = baud_rate as libc::speed_t;
+        Errno::result(unsafe { libc::ioctl(raw, IOSSIOSPEED, &speed) })?;
+    }
     Ok(())
 }
 

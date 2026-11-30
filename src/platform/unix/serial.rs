@@ -1,6 +1,6 @@
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::path::Path;
 
 use nix::errno::Errno;
@@ -39,7 +39,17 @@ pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
     )
     .map_err(io::Error::from)?;
 
+    // Set the requested access mode on the port. In exclusive mode use
+    // TIOCEXCL and an exclusive flock to prevent other openers. In shared
+    // mode we only need a shared flock to allow concurrent access.
     let raw = fd.as_raw_fd();
+    if builder.exclusive {
+        tiocexcl(raw)?;
+        lock_exclusive(raw)?;
+    } else {
+        lock_shared(raw)?;
+    }
+
     let mut termios = MaybeUninit::uninit();
     Errno::result(unsafe { libc::tcgetattr(raw, termios.as_mut_ptr()) })?;
     let mut termios = unsafe { termios.assume_init() };
@@ -211,4 +221,48 @@ pub fn flush_output(fd: BorrowedFd<'_>) -> io::Result<()> {
         }
     }
     unreachable!()
+}
+
+mod tiocexcl_ioctl {
+    use nix::ioctl_none_bad;
+    use nix::libc;
+
+    ioctl_none_bad!(tiocexcl, libc::TIOCEXCL);
+}
+
+// Put the terminal into exclusive mode.  No further open(2)
+// operations on the terminal are permitted.  
+fn tiocexcl(fd: RawFd) -> io::Result<()> {
+    // SAFETY: `fd` is open for the duration of the ioctl.
+    unsafe { tiocexcl_ioctl::tiocexcl(fd) }
+        .map(|_| ())
+        .map_err(io::Error::from)
+}
+
+fn lock_exclusive(fd: RawFd) -> io::Result<()> {
+    // LOCK_EX  Place an exclusive lock.  Only one process may hold
+    //          an exclusive lock for a given file at a given time.
+    flock_port(fd, libc::LOCK_EX | libc::LOCK_NB)
+}
+
+fn lock_shared(fd: RawFd) -> io::Result<()> {
+    // LOCK_SH  Place a shared lock.  More than one process may hold
+    //          a shared lock for a given file at a given time.
+    //
+    //   A call to flock() may block if an incompatible lock is held by
+    //   another process.  To make a nonblocking request, include LOCK_NB
+    //   (by ORing) with any of the above operations.
+    flock_port(fd, libc::LOCK_SH | libc::LOCK_NB)
+}
+
+fn flock_port(fd: RawFd, operation: libc::c_int) -> io::Result<()> {
+    // SAFETY: `fd` is open for the duration of the call.
+    Errno::result(unsafe { libc::flock(fd, operation) })
+        .map(drop)
+        .map_err(|e| match e {
+            Errno::EWOULDBLOCK => {
+                io::Error::new(io::ErrorKind::AddrInUse, "serial port is already in use")
+            }
+            _ => io::Error::from(e),
+        })
 }

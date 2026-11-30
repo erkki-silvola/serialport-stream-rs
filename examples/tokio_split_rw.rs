@@ -59,7 +59,10 @@ async fn main() -> Result<()> {
     #[cfg(not(feature = "stream"))]
     println!("Read path: AsyncRead on reader half");
 
-    let stream = new(port_name, baud_rate).dtr_on_open(true).open()?;
+    let stream = new(port_name, baud_rate)
+        .dtr_on_open(true)
+        .exclusive(true)
+        .open()?;
     let (mut reader, mut writer, _) = stream.split();
 
     let read_task = tokio::spawn(async move {

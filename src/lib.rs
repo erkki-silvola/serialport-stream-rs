@@ -103,6 +103,7 @@ pub struct SerialPortStreamBuilder {
     pub(crate) stop_bits: StopBits,
     pub(crate) dtr_on_open: bool,
     pub(crate) clear_buffer: Option<ClearBuffer>,
+    pub(crate) exclusive: bool,
 }
 
 impl SerialPortStreamBuilder {
@@ -181,6 +182,15 @@ impl SerialPortStreamBuilder {
         self
     }
 
+    /// Whether the port is opened for exclusive access (`TIOCEXCL` and `flock` on Unix).
+    ///
+    /// Default: `false`
+    #[must_use]
+    pub fn exclusive(mut self, exclusive: bool) -> Self {
+        self.exclusive = exclusive;
+        self
+    }
+
     /// Opens the serial port and returns a [`SerialPortStream`].
     ///
     /// Applies line settings, [`dtr_on_open`](Self::dtr_on_open), and optional
@@ -215,6 +225,7 @@ pub fn new<'a>(
         stop_bits: StopBits::One,
         dtr_on_open: false,
         clear_buffer: None,
+        exclusive: false,
     }
 }
 

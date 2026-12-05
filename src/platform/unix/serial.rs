@@ -246,7 +246,7 @@ mod tiocexcl_ioctl {
 }
 
 // Put the terminal into exclusive mode.  No further open(2)
-// operations on the terminal are permitted.  
+// operations on the terminal are permitted.
 fn tiocexcl(fd: RawFd) -> io::Result<()> {
     // SAFETY: `fd` is open for the duration of the ioctl.
     unsafe { tiocexcl_ioctl::tiocexcl(fd) }

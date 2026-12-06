@@ -435,7 +435,9 @@ impl AsyncRead for SerialPortReader {
         cx: &mut Context<'_>,
         buf: &mut [u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
         let this = self.as_mut().get_mut();
         #[cfg(feature = "stream")]
         {
@@ -507,7 +509,9 @@ impl AsyncWrite for SerialPortWriter {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
         self.as_mut().get_mut().platform.poll_write(cx, buf)
     }
 
@@ -532,7 +536,9 @@ impl AsyncRead for SerialPortStream {
         cx: &mut Context<'_>,
         buf: &mut [u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
         let this = self.as_mut().get_mut();
         #[cfg(feature = "stream")]
         {
@@ -566,7 +572,9 @@ impl AsyncWrite for SerialPortStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
         self.as_mut().get_mut().platform.poll_write(cx, buf)
     }
 

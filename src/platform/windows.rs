@@ -368,33 +368,6 @@ impl PlatformStream {
         })
     }
 
-    #[cfg(not(feature = "stream"))]
-    pub fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
-        self.read.poll_read(cx, buf)
-    }
-
-    #[cfg(feature = "stream")]
-    pub fn is_read_thread_started(&self) -> bool {
-        self.read.is_read_thread_started()
-    }
-
-    #[cfg(feature = "stream")]
-    pub fn start_read_thread(&mut self) {
-        self.read.start_read_thread();
-    }
-
-    pub fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        self.write.poll_write(cx, buf)
-    }
-
-    pub fn set_baud_rate(&self, baud_rate: u32) -> io::Result<()> {
-        self.settings.set_baud_rate(baud_rate)
-    }
-
-    pub fn flush_tx_unblocked(&self) -> blocking::Task<io::Result<()>> {
-        self.write.flush_tx_unblocked()
-    }
-
     pub fn split(self) -> (PlatformRead, PlatformWrite, PlatformSettings) {
         (self.read, self.write, self.settings)
     }

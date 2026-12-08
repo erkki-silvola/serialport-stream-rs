@@ -193,8 +193,8 @@ impl SerialPortStreamBuilder {
 
     /// Opens the serial port and returns a [`SerialPortStream`].
     ///
-    /// Applies line settings, [`dtr_on_open`](Self::dtr_on_open), and optional
-    /// [`clear`](Self::clear) before async I/O begins.
+    /// Applies line settings, [`dtr_on_open`](Self::dtr_on_open), [`exclusive`](Self::exclusive),
+    /// and optional [`clear`](Self::clear) before async I/O begins.
     pub fn open(self) -> std::io::Result<SerialPortStream> {
         #[cfg(feature = "stream")]
         let read_inner = Arc::new(EventsInnerRead::new());

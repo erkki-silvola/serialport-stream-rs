@@ -50,7 +50,7 @@ async fn main() -> std::io::Result<()> {
 }
 ```
 
-Open with [`new(path, baud)`](https://docs.rs/serialport-stream/latest/serialport_stream/fn.new.html), chain `.data_bits`, `.parity`, `.stop_bits`, `.flow_control`, `.dtr_on_open`, `.clear`, then `.open()`. [`.split()`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialPortStream.html#method.split) returns read and write halves plus a [`SerialportSettings`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialportSettings.html) handle (e.g. `set_baudrate`) for concurrent read/write tasks.
+Open with [`new(path, baud)`](https://docs.rs/serialport-stream/latest/serialport_stream/fn.new.html), chain `.data_bits`, `.parity`, `.stop_bits`, `.flow_control`, `.dtr_on_open`, `.clear`, `.exclusive`, then `.open()`. [`.split()`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialPortStream.html#method.split) returns read and write halves plus a [`SerialportSettings`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialportSettings.html) handle (e.g. `set_baudrate`) for concurrent read/write tasks.
 
 ### Write behavior
 
@@ -112,6 +112,7 @@ fn main() -> std::io::Result<()> {
 | `tokio_async_read` | default |
 | `tokio_async_rw` | default |
 | `tokio_split_rw` | default |
+| `tokio_write_cancel` | default |
 | `smol_async_rw` | default |
 | `read_stream` | `stream` |
 | `tokio_read_stream` | `stream` |

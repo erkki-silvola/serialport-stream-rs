@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-08
+
+##### Added
+
+* [`SerialPortStreamBuilder::exclusive`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialPortStreamBuilder.html#method.exclusive) to open the port for exclusive access on Unix (`TIOCEXCL` and `flock`).
+* Example `tokio_write_cancel` (large write dropped via a zero timeout).
+
 ## [0.5.4] - 2026-11-30
 
 ##### Added

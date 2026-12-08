@@ -198,15 +198,22 @@ impl SerialPortStreamBuilder {
     pub fn open(self) -> std::io::Result<SerialPortStream> {
         #[cfg(feature = "stream")]
         let read_inner = Arc::new(EventsInnerRead::new());
-        Ok(SerialPortStream {
-            platform: PlatformStream::new(
-                self,
-                #[cfg(feature = "stream")]
-                read_inner.clone(),
-            )?,
+        let (read, write, settings) = PlatformStream::build(
+            self,
             #[cfg(feature = "stream")]
-            read_inner,
-            flush_task: None,
+            read_inner.clone(),
+        )?;
+        Ok(SerialPortStream {
+            reader: SerialPortReader {
+                platform: read,
+                #[cfg(feature = "stream")]
+                read_inner,
+            },
+            writer: SerialPortWriter {
+                platform: write,
+                flush_task: None,
+            },
+            settings: SerialportSettings { settings },
         })
     }
 }
@@ -230,95 +237,28 @@ pub fn new<'a>(
 }
 
 /// Open serial port: [`AsyncRead`], [`AsyncWrite`], and with `stream` also [`Stream`](futures::stream::Stream).
+#[derive(Debug)]
 pub struct SerialPortStream {
-    platform: PlatformStream,
-    #[cfg(feature = "stream")]
-    read_inner: Arc<EventsInnerRead>,
-    flush_task: Option<blocking::Task<std::io::Result<()>>>,
-}
-
-impl std::fmt::Debug for SerialPortStream {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SerialPortStream")
-            .field("platform", &self.platform)
-            .field("flush_task", &self.flush_task.as_ref().map(|_| "..."))
-            .finish()
-    }
+    reader: SerialPortReader,
+    writer: SerialPortWriter,
+    settings: SerialportSettings,
 }
 
 impl SerialPortStream {
-    #[cfg(feature = "stream")]
-    fn poll_receiver_ready(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        self.read_inner.waker.register(cx.waker());
-
-        if let Some(err) = self.read_inner.stream_error.lock().unwrap().as_ref() {
-            return Poll::Ready(Err(clone_io_error(err)));
-        }
-
-        if !self.platform.is_read_thread_started() {
-            self.platform.start_read_thread();
-            return Poll::Pending;
-        }
-
-        Poll::Ready(Ok(()))
-    }
-
-    #[cfg(feature = "stream")]
-    fn poll_read_fifo(
-        &mut self,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.poll_receiver_ready(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-            Poll::Ready(Ok(())) => {
-                let mut buffer = self.read_inner.in_buffer.lock().unwrap();
-                if buffer.is_empty() {
-                    return Poll::Pending;
-                }
-                let n = buffer.len().min(buf.len());
-                buf[..n].copy_from_slice(&buffer[..n]);
-                buffer.drain(..n);
-                #[cfg(feature = "tracing")]
-                {
-                    if !buffer.is_empty() {
-                        tracing::info!(
-                            cached_bytes = buffer.len(),
-                            "serialport-stream FIFO after AsyncRead read"
-                        );
-                    }
-                }
-                Poll::Ready(Ok(n))
-            }
-        }
-    }
-
     #[cfg(feature = "stream")]
     /// Drains the receive FIFO into one `Vec` (`stream` feature).
     pub fn try_poll_next(
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Vec<u8>, std::io::Error>>> {
-        match self.poll_receiver_ready(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(Err(e)) => Poll::Ready(Some(Err(e))),
-            Poll::Ready(Ok(())) => {
-                let mut buffer = self.read_inner.in_buffer.lock().unwrap();
-                if !buffer.is_empty() {
-                    let data = buffer.drain(..).collect();
-                    return Poll::Ready(Some(Ok(data)));
-                }
-                Poll::Pending
-            }
-        }
+        self.reader.try_poll_next(cx)
     }
 
     /// Sets the baud rate (bits per second) on an already-open port.
     ///
     /// Other line settings (data bits, parity, stop bits, flow control) remain unchanged.
     pub fn set_baudrate(&mut self, baud_rate: u32) -> std::io::Result<()> {
-        self.platform.set_baud_rate(baud_rate)
+        self.settings.set_baudrate(baud_rate)
     }
 
     /// Splits this port into independently usable read and write halves.
@@ -329,25 +269,7 @@ impl SerialPortStream {
     /// can be kept while the halves are in use elsewhere.
     ///
     pub fn split(self) -> (SerialPortReader, SerialPortWriter, SerialportSettings) {
-        let Self {
-            platform,
-            #[cfg(feature = "stream")]
-            read_inner,
-            flush_task,
-        } = self;
-        let (platform_read, platform_write, settings) = platform.split();
-        (
-            SerialPortReader {
-                platform: platform_read,
-                #[cfg(feature = "stream")]
-                read_inner,
-            },
-            SerialPortWriter {
-                platform: platform_write,
-                flush_task,
-            },
-            SerialportSettings { settings },
-        )
+        (self.reader, self.writer, self.settings)
     }
 }
 
@@ -387,37 +309,6 @@ impl SerialPortReader {
     }
 
     #[cfg(feature = "stream")]
-    fn poll_read_fifo(
-        &mut self,
-        cx: &mut Context<'_>,
-        buf: &mut [u8],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.poll_receiver_ready(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
-            Poll::Ready(Ok(())) => {
-                let mut buffer = self.read_inner.in_buffer.lock().unwrap();
-                if buffer.is_empty() {
-                    return Poll::Pending;
-                }
-                let n = buffer.len().min(buf.len());
-                buf[..n].copy_from_slice(&buffer[..n]);
-                buffer.drain(..n);
-                #[cfg(feature = "tracing")]
-                {
-                    if !buffer.is_empty() {
-                        tracing::info!(
-                            cached_bytes = buffer.len(),
-                            "serialport-stream FIFO after AsyncRead read"
-                        );
-                    }
-                }
-                Poll::Ready(Ok(n))
-            }
-        }
-    }
-
-    #[cfg(feature = "stream")]
     /// Drains the receive FIFO into one `Vec` (`stream` feature).
     pub fn try_poll_next(
         &mut self,
@@ -447,11 +338,35 @@ impl AsyncRead for SerialPortReader {
         cx: &mut Context<'_>,
         buf: &mut [u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
         let this = self.as_mut().get_mut();
         #[cfg(feature = "stream")]
         {
-            this.poll_read_fifo(cx, buf)
+            match this.poll_receiver_ready(cx) {
+                Poll::Pending => Poll::Pending,
+                Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+                Poll::Ready(Ok(())) => {
+                    let mut buffer = this.read_inner.in_buffer.lock().unwrap();
+                    if buffer.is_empty() {
+                        return Poll::Pending;
+                    }
+                    let n = buffer.len().min(buf.len());
+                    buf[..n].copy_from_slice(&buffer[..n]);
+                    buffer.drain(..n);
+                    #[cfg(feature = "tracing")]
+                    {
+                        if !buffer.is_empty() {
+                            tracing::info!(
+                                cached_bytes = buffer.len(),
+                                "serialport-stream FIFO after AsyncRead read"
+                            );
+                        }
+                    }
+                    Poll::Ready(Ok(n))
+                }
+            }
         }
         #[cfg(not(feature = "stream"))]
         {
@@ -482,6 +397,7 @@ pub struct SerialPortWriter {
 /// Returned as the third value from [`SerialPortStream::split`]. Keeps the shared
 /// settings handle so methods like [`Self::set_baudrate`] work while
 /// [`SerialPortReader`] and [`SerialPortWriter`] are owned by other tasks.
+#[derive(Debug)]
 pub struct SerialportSettings {
     settings: PlatformSettings,
 }
@@ -513,7 +429,9 @@ impl AsyncWrite for SerialPortWriter {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
         self.as_mut().get_mut().platform.poll_write(cx, buf)
     }
 
@@ -538,25 +456,13 @@ impl AsyncWrite for SerialPortWriter {
     }
 }
 
-unsafe impl Send for SerialPortStream {}
-unsafe impl Sync for SerialPortStream {}
-
 impl AsyncRead for SerialPortStream {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut [u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
-        let this = self.as_mut().get_mut();
-        #[cfg(feature = "stream")]
-        {
-            this.poll_read_fifo(cx, buf)
-        }
-        #[cfg(not(feature = "stream"))]
-        {
-            this.platform.poll_read(cx, buf)
-        }
+        Pin::new(&mut self.reader).poll_read(cx, buf)
     }
 }
 
@@ -575,27 +481,14 @@ impl AsyncWrite for SerialPortStream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        assert!(!buf.is_empty());
-        self.as_mut().get_mut().platform.poll_write(cx, buf)
+        Pin::new(&mut self.writer).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        let this = self.as_mut().get_mut();
-        if this.flush_task.is_none() {
-            this.flush_task = Some(this.platform.flush_tx_unblocked());
-        }
-
-        let task = this.flush_task.as_mut().expect("flush task");
-        match Pin::new(task).poll(cx) {
-            Poll::Ready(result) => {
-                this.flush_task = None;
-                Poll::Ready(result)
-            }
-            Poll::Pending => Poll::Pending,
-        }
+        Pin::new(&mut self.writer).poll_flush(cx)
     }
 
-    fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        self.poll_flush(cx)
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.writer).poll_close(cx)
     }
 }

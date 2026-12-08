@@ -114,11 +114,7 @@ impl PlatformSettings {
 }
 
 #[derive(Debug)]
-pub struct PlatformStream {
-    read: PlatformRead,
-    write: PlatformWrite,
-    settings: PlatformSettings,
-}
+pub struct PlatformStream {}
 
 impl Drop for PlatformRead {
     fn drop(&mut self) {
@@ -143,10 +139,10 @@ impl Drop for PlatformWrite {
 }
 
 impl PlatformStream {
-    pub fn new(
+    pub fn build(
         builder: SerialPortStreamBuilder,
         #[cfg(feature = "stream")] read_inner: Arc<EventsInnerRead>,
-    ) -> Result<Self, std::io::Error> {
+    ) -> Result<(PlatformRead, PlatformWrite, PlatformSettings), std::io::Error> {
         let port = serial::open_port(&builder)?;
         if let Some(buffer) = builder.clear_buffer {
             serial::clear(port.as_fd(), buffer)?;
@@ -166,8 +162,8 @@ impl PlatformStream {
         #[cfg(feature = "stream")]
         let (cancel_rx, cancel_tx) = nix::unistd::pipe()?;
 
-        Ok(Self {
-            read: PlatformRead {
+        Ok((
+            PlatformRead {
                 #[cfg(not(feature = "stream"))]
                 read_async,
                 #[cfg(feature = "stream")]
@@ -181,16 +177,12 @@ impl PlatformStream {
                 #[cfg(feature = "stream")]
                 cancel_tx: Some(cancel_tx),
             },
-            write: PlatformWrite {
+            PlatformWrite {
                 write_async,
                 flush_fd: Arc::new(flush_fd),
             },
-            settings: PlatformSettings(settings_fd),
-        })
-    }
-
-    pub fn split(self) -> (PlatformRead, PlatformWrite, PlatformSettings) {
-        (self.read, self.write, self.settings)
+            PlatformSettings(settings_fd),
+        ))
     }
 }
 

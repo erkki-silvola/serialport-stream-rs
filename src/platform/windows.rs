@@ -227,11 +227,7 @@ impl PlatformSettings {
 }
 
 #[derive(Debug)]
-pub struct PlatformStream {
-    read: PlatformRead,
-    write: PlatformWrite,
-    settings: PlatformSettings,
-}
+pub struct PlatformStream {}
 
 impl Drop for PlatformRead {
     fn drop(&mut self) {
@@ -263,10 +259,10 @@ impl Drop for PlatformWrite {
 }
 
 impl PlatformStream {
-    pub fn new(
+    pub fn build(
         builder: SerialPortStreamBuilder,
         #[cfg(feature = "stream")] read_inner: Arc<EventsInnerRead>,
-    ) -> io::Result<Self> {
+    ) -> io::Result<(PlatformRead, PlatformWrite, PlatformSettings)> {
         let path = &builder.path;
         let mut name = Vec::<u16>::with_capacity(4 + path.len() + 1);
 
@@ -342,8 +338,8 @@ impl PlatformStream {
         let settings_port = duplicate_handle(port.raw())?;
         drop(port);
 
-        Ok(Self {
-            read: PlatformRead {
+        Ok((
+            PlatformRead {
                 #[cfg(feature = "stream")]
                 read_thread_handle: None,
                 #[cfg(feature = "stream")]
@@ -357,19 +353,15 @@ impl PlatformStream {
                 }),
                 read_port,
             },
-            write: PlatformWrite {
+            PlatformWrite {
                 write_shared: Arc::new(WriteShared {
                     state: Mutex::new(IoState::Idle),
                     wait: OverlappedWait::new(),
                 }),
                 write_port,
             },
-            settings: PlatformSettings(settings_port),
-        })
-    }
-
-    pub fn split(self) -> (PlatformRead, PlatformWrite, PlatformSettings) {
-        (self.read, self.write, self.settings)
+            PlatformSettings(settings_port),
+        ))
     }
 }
 

@@ -198,12 +198,11 @@ impl SerialPortStreamBuilder {
     pub fn open(self) -> std::io::Result<SerialPortStream> {
         #[cfg(feature = "stream")]
         let read_inner = Arc::new(EventsInnerRead::new());
-        let (read, write, settings) = PlatformStream::new(
+        let (read, write, settings) = PlatformStream::build(
             self,
             #[cfg(feature = "stream")]
             read_inner.clone(),
-        )?
-        .split();
+        )?;
         Ok(SerialPortStream {
             reader: SerialPortReader {
                 platform: read,

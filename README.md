@@ -16,7 +16,7 @@ serialport-stream = "0.5"
 
 ## Read paths
 
-**Default (no `stream`):** [`AsyncRead`](https://docs.rs/futures/latest/futures/io/trait.AsyncRead.html) polls the open port directly. Each read returns up to your buffer length; leftover bytes stay in the OS/driver buffer until the next read. Writes always use direct async I/O (async-io on Unix, overlapped COMM on Windows).
+**Default (no `stream`):** [`AsyncRead`](https://docs.rs/futures/latest/futures/io/trait.AsyncRead.html) polls the open port directly. Each read returns up to your buffer length; leftover bytes stay in the OS/driver buffer until the next read.
 
 **With `stream`:** A platform background thread continuously reads the port into an in-memory **FIFO**. Your task consumes from that buffer instead of polling the device:
 
@@ -53,6 +53,8 @@ async fn main() -> std::io::Result<()> {
 Open with [`new(path, baud)`](https://docs.rs/serialport-stream/latest/serialport_stream/fn.new.html), chain `.data_bits`, `.parity`, `.stop_bits`, `.flow_control`, `.dtr_on_open`, `.clear`, then `.open()`. [`.split()`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialPortStream.html#method.split) returns read and write halves plus a [`SerialportSettings`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialportSettings.html) handle (e.g. `set_baudrate`) for concurrent read/write tasks.
 
 ### Write behavior
+
+Writes always use direct async I/O (async-io on Unix, overlapped COMM on Windows).
 
 - **macOS:** without `flush` between writes, `poll_write` completes quickly until the driver-side write buffer is full, so write completion doesn't mean the bytes were transmitted. Call `flush` when you need them on the wire.
 - **Unix (notably Linux):** dropping the write half after a large write could block the fd until pending bytes drain. To avoid that, drop discards unsent output (`ClearBuffer::Output`), so `flush` before dropping if every byte must be sent.

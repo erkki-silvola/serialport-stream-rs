@@ -62,3 +62,6 @@ name = "tokio_async_rw"
 
 [[example]]
 name = "tokio_split_rw"
+
+[[example]]
+name = "tokio_write_cancel"

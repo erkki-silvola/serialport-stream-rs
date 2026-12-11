@@ -60,10 +60,8 @@ pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
 
     apply_line_settings(fd.as_fd(), builder)?;
 
-    if builder.baud_rate > 0 {
-        if builder.dtr_on_open {
-            let _ = set_data_terminal_ready(fd.as_fd());
-        }
+    if builder.baud_rate > 0 && builder.dtr_on_open {
+        let _ = set_data_terminal_ready(fd.as_fd());
     }
 
     Ok(fd)

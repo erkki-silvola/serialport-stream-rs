@@ -509,9 +509,7 @@ impl PlatformRead {
                                 {
                                     // note cannot use last_os_error here, as even though the code is 995(device detach), but the error type is TimedOut which is not correct
                                     let msg = io::Error::last_os_error().to_string();
-                                    return Err(std::io::Error::other(format!(
-                                        "read failed {msg}"
-                                    )));
+                                    return Err(std::io::Error::other(msg));
                                 }
                                 Self::purge_pending_data(
                                     handle,
@@ -736,7 +734,7 @@ fn poll_in_flight(port: HANDLE, op: &mut InFlightOp) -> Poll<io::Result<u32>> {
             if res == FALSE {
                 // note cannot use last_os_error here, as even though the code is 995(device detach), but the error type is TimedOut which is not correct
                 let msg = io::Error::last_os_error().to_string();
-                let err = std::io::Error::other(format!("read failed {msg}"));
+                let err = std::io::Error::other(msg);
                 return Poll::Ready(Err(err));
             }
             Poll::Ready(Ok(bytes))

@@ -56,6 +56,8 @@ mod types;
 pub mod line_settings;
 pub use types::{ClearBuffer, DataBits, FlowControl, Parity, StopBits};
 
+const CACHE_LOG_THRESHOLD_DEFAULT: usize = 1024;
+
 use crate::platform::{PlatformRead, PlatformSettings, PlatformStream, PlatformWrite};
 #[cfg(feature = "stream")]
 use futures::task::AtomicWaker;
@@ -104,6 +106,7 @@ pub struct SerialPortStreamBuilder {
     pub(crate) dtr_on_open: bool,
     pub(crate) clear_buffer: Option<ClearBuffer>,
     pub(crate) exclusive: bool,
+    pub(crate) cache_log_threshold: Option<usize>,
 }
 
 impl SerialPortStreamBuilder {
@@ -191,6 +194,16 @@ impl SerialPortStreamBuilder {
         self
     }
 
+    /// Minimum receive-FIFO length (bytes) before a `tracing` info event is emitted after
+    /// [`AsyncRead`] takes a partial drain (`stream` and `tracing` features).
+    ///
+    /// Default: 1024 when this method is not called. Has no effect unless both features are enabled.
+    #[must_use]
+    pub fn cache_log_threshold(mut self, bytes_count: usize) -> Self {
+        self.cache_log_threshold = Some(bytes_count);
+        self
+    }
+
     /// Opens the serial port and returns a [`SerialPortStream`].
     ///
     /// Applies line settings, [`dtr_on_open`](Self::dtr_on_open), [`exclusive`](Self::exclusive),
@@ -198,6 +211,10 @@ impl SerialPortStreamBuilder {
     pub fn open(self) -> std::io::Result<SerialPortStream> {
         #[cfg(feature = "stream")]
         let read_inner = Arc::new(EventsInnerRead::new());
+        #[cfg(feature = "stream")]
+        let cache_log_threshold = self
+            .cache_log_threshold
+            .unwrap_or(CACHE_LOG_THRESHOLD_DEFAULT);
         let (read, write, settings) = PlatformStream::build(
             self,
             #[cfg(feature = "stream")]
@@ -208,6 +225,8 @@ impl SerialPortStreamBuilder {
                 platform: read,
                 #[cfg(feature = "stream")]
                 read_inner,
+                #[cfg(feature = "stream")]
+                cache_log_threshold,
             },
             writer: SerialPortWriter {
                 platform: write,
@@ -233,6 +252,7 @@ pub fn new<'a>(
         dtr_on_open: false,
         clear_buffer: None,
         exclusive: false,
+        cache_log_threshold: None,
     }
 }
 
@@ -281,6 +301,8 @@ pub struct SerialPortReader {
     platform: PlatformRead,
     #[cfg(feature = "stream")]
     read_inner: Arc<EventsInnerRead>,
+    #[cfg(feature = "stream")]
+    cache_log_threshold: usize,
 }
 
 impl std::fmt::Debug for SerialPortReader {
@@ -357,7 +379,7 @@ impl AsyncRead for SerialPortReader {
                     buffer.drain(..n);
                     #[cfg(feature = "tracing")]
                     {
-                        if !buffer.is_empty() {
+                        if buffer.len() >= this.cache_log_threshold {
                             tracing::info!(
                                 cached_bytes = buffer.len(),
                                 "serialport-stream FIFO after AsyncRead read"

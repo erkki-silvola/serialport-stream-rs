@@ -44,8 +44,8 @@ pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
     // mode we only need a shared flock to allow concurrent access.
     let raw = fd.as_raw_fd();
     if builder.exclusive {
-        tiocexcl(raw)?;
         lock_exclusive(raw)?;
+        tiocexcl(raw)?;
     } else {
         lock_shared(raw)?;
     }

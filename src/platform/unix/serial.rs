@@ -60,7 +60,11 @@ pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
 
     apply_line_settings(fd.as_fd(), builder)?;
 
-    let _ = set_data_terminal_ready(fd.as_fd(), builder.dtr_on_open);
+    if builder.baud_rate > 0 {
+        if builder.dtr_on_open {
+            let _ = set_data_terminal_ready(fd.as_fd());
+        }
+    }
 
     Ok(fd)
 }
@@ -201,14 +205,9 @@ fn set_stop_bits(termios: &mut Termios, stop_bits: StopBits) {
     }
 }
 
-fn set_data_terminal_ready(fd: BorrowedFd<'_>, state: bool) -> io::Result<()> {
-    let request = if state {
-        libc::TIOCMBIS
-    } else {
-        libc::TIOCMBIC
-    };
+fn set_data_terminal_ready(fd: BorrowedFd<'_>) -> io::Result<()> {
     let bits: libc::c_int = libc::TIOCM_DTR;
-    Errno::result(unsafe { libc::ioctl(fd.as_raw_fd(), request, &bits) })?;
+    Errno::result(unsafe { libc::ioctl(fd.as_raw_fd(), libc::TIOCMBIS, &bits) })?;
     Ok(())
 }
 

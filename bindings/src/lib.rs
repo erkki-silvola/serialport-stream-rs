@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use napi::bindgen_prelude::{spawn, Buffer};
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use napi::{Error, Result};
+use napi::{Error, Result, Status};
 use napi_derive::napi;
 use serialport_stream::{
     AsyncReadExt, AsyncWriteExt, DataBits, SerialPortReader, SerialPortWriter, StopBits,
@@ -47,6 +47,7 @@ pub struct OpenOptions {
     pub dtr_on_open: Option<bool>,
     #[napi(ts_type = "'input' | 'output' | 'all'")]
     pub clear: Option<ClearBuffer>,
+    pub exclusive: Option<bool>,
 }
 
 fn io_err(e: std::io::Error) -> Error {
@@ -54,14 +55,18 @@ fn io_err(e: std::io::Error) -> Error {
 }
 
 fn closed_err() -> Error {
-    Error::from_reason("port closed")
+    Error::new(Status::Closing, "port closed")
+}
+
+fn invalid_arg(reason: impl Into<String>) -> Error {
+    Error::new(Status::InvalidArg, reason.into())
 }
 
 fn bits<T: TryFrom<u8>>(value: u32, name: &str) -> Result<T> {
     u8::try_from(value)
         .ok()
         .and_then(|v| T::try_from(v).ok())
-        .ok_or_else(|| Error::from_reason(format!("invalid {name}: {value}")))
+        .ok_or_else(|| invalid_arg(format!("invalid {name}: {value}")))
 }
 
 /// Opens a serial port, e.g. `open("/dev/ttyUSB0", 115200)` or `open("COM3", 9600, { parity: "even" })`.
@@ -99,6 +104,9 @@ pub fn open(path: String, baud_rate: u32, options: Option<OpenOptions>) -> Resul
                 ClearBuffer::All => serialport_stream::ClearBuffer::All,
             });
         }
+        if let Some(v) = o.exclusive {
+            builder = builder.exclusive(v);
+        }
     }
     let (reader, writer, _settings) = builder.open().map_err(io_err)?.split();
     Ok(SerialPort {
@@ -124,6 +132,10 @@ impl SerialPort {
             .lock()
             .map_err(|_| Error::from_reason("data lock poisoned"))
     }
+
+    fn is_data_running(&self) -> Result<bool> {
+        Ok(self.data_stop()?.as_ref().is_some_and(|tx| !tx.is_closed()))
+    }
 }
 
 async fn until_closed<T>(
@@ -131,8 +143,9 @@ async fn until_closed<T>(
     op: impl Future<Output = Result<T>>,
 ) -> Result<T> {
     tokio::select! {
-        r = op => r,
+        biased;
         _ = closed.wait_for(|c| *c) => Err(closed_err()),
+        r = op => r,
     }
 }
 
@@ -154,12 +167,12 @@ impl SerialPort {
     /// Resolves with the next received bytes, at most `maxLen` (default 256).
     #[napi]
     pub async fn read(&self, max_len: Option<u32>) -> Result<Buffer> {
-        if self.data_stop()?.is_some() {
-            return Err(Error::from_reason("port has 'data' listeners"));
+        if self.is_data_running()? {
+            return Err(invalid_arg("port has 'data' listeners"));
         }
         let len = max_len.unwrap_or(DEFAULT_READ_LEN);
         if len == 0 {
-            return Err(Error::from_reason("maxLen must be greater than 0"));
+            return Err(invalid_arg("maxLen must be greater than 0"));
         }
         let reader = self.reader.clone();
         until_closed(self.closed.subscribe(), async move {
@@ -180,21 +193,27 @@ impl SerialPort {
             return Err(closed_err());
         }
         let mut data_stop = self.data_stop()?;
-        if data_stop.is_some() {
-            return Err(Error::from_reason("receive loop already running"));
+        if data_stop.as_ref().is_some_and(|tx| !tx.is_closed()) {
+            return Err(invalid_arg("receive loop already running"));
         }
         let (stop_tx, mut stop_rx) = oneshot::channel();
         *data_stop = Some(stop_tx);
         let reader = self.reader.clone();
         let mut closed = self.closed.subscribe();
         spawn(async move {
-            let mut guard = reader.lock().await;
+            let mut guard = tokio::select! {
+                biased;
+                _ = closed.wait_for(|c| *c) => return,
+                _ = &mut stop_rx => return,
+                guard = reader.lock() => guard,
+            };
             let Some(r) = guard.as_mut() else { return };
             loop {
                 let item = tokio::select! {
-                    item = r.try_next() => item,
+                    biased;
                     _ = closed.wait_for(|c| *c) => return,
                     _ = &mut stop_rx => return,
+                    item = r.try_next() => item,
                 };
                 match item {
                     Ok(Some(data)) => {

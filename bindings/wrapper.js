@@ -5,12 +5,12 @@ const native = require('./index.js')
 
 const DEFAULT_REOPEN_DELAY_MS = 500
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function isPortClosed(err) {
+  return err != null && (err.code === 'Closing' || err.message === 'port closed')
 }
 
-function isPortClosed(err) {
-  return err != null && typeof err.message === 'string' && err.message === 'port closed'
+function isNonIoError(err) {
+  return err instanceof TypeError || (err != null && err.code === 'InvalidArg')
 }
 
 class SerialPort extends EventEmitter {
@@ -21,8 +21,10 @@ class SerialPort extends EventEmitter {
   #autoReopen
   #reopenDelayMs
   #userClosed = false
-  #closing = null
+  #closePromise = null
   #reopenLoop = null
+  #cancelDelay = null
+  #dataRunning = false
 
   constructor(port, config) {
     super()
@@ -32,67 +34,142 @@ class SerialPort extends EventEmitter {
     this.#nativeOptions = config.nativeOptions
     this.#autoReopen = config.autoReopen
     this.#reopenDelayMs = config.reopenDelayMs
-    this.on('newListener', (event) => {
-      if (event === 'data' && this.listenerCount('data') === 0 && !this.#closing && !this.#userClosed) {
-        this.#startData()
-      }
-    })
-    this.on('removeListener', (event) => {
-      if (event === 'data' && this.listenerCount('data') === 0 && !this.#closing) {
-        this.#port.stopData()
-      }
-    })
+  }
+
+  on(event, listener) {
+    super.on(event, listener)
+    if (event === 'data') this.#syncDataLoop()
+    return this
+  }
+
+  addListener(event, listener) {
+    return this.on(event, listener)
+  }
+
+  prependListener(event, listener) {
+    super.prependListener(event, listener)
+    if (event === 'data') this.#syncDataLoop()
+    return this
+  }
+
+  removeListener(event, listener) {
+    super.removeListener(event, listener)
+    if (event === 'data') this.#syncDataLoop()
+    return this
+  }
+
+  off(event, listener) {
+    return this.removeListener(event, listener)
+  }
+
+  removeAllListeners(event) {
+    if (arguments.length === 0) {
+      super.removeAllListeners()
+      this.#syncDataLoop()
+    } else {
+      super.removeAllListeners(event)
+      if (event === 'data') this.#syncDataLoop()
+    }
+    return this
+  }
+
+  #syncDataLoop() {
+    if (this.#userClosed || this.#reopenLoop) return
+    const hasListeners = this.listenerCount('data') > 0
+    if (hasListeners && !this.#dataRunning) {
+      this.#startData()
+    } else if (!hasListeners && this.#dataRunning) {
+      this.#stopData()
+    }
   }
 
   #startData() {
-    this.#port.startData((err, data) => {
+    const port = this.#port
+    port.startData((err, data) => {
+      if (port !== this.#port || this.#userClosed) return
       if (err) {
+        this.#dataRunning = false
         void this.#onIoError(err)
         return
       }
       this.emit('data', data)
     })
+    this.#dataRunning = true
+  }
+
+  #stopData() {
+    this.#dataRunning = false
+    this.#port.stopData()
+  }
+
+  #sleep(ms) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.#cancelDelay = null
+        resolve()
+      }, ms)
+      this.#cancelDelay = () => {
+        clearTimeout(timer)
+        this.#cancelDelay = null
+        resolve()
+      }
+    })
+  }
+
+  #emitError(err, required) {
+    if (required || this.listenerCount('error') > 0) {
+      this.emit('error', err)
+    }
   }
 
   async #onIoError(err) {
-    if (isPortClosed(err)) return
-    this.emit('error', err)
-    if (this.#autoReopen && !this.#userClosed) {
+    if (this.#userClosed || isPortClosed(err)) return
+    if (this.#autoReopen) {
+      if (this.#reopenLoop) return this.#reopenLoop
+      this.#emitError(err, false)
+      if (this.#userClosed) return
       this.emit('disconnect', err)
-      await this.#reopen()
-      return
+      if (this.#userClosed) return
+      return this.#reopen()
     }
-    await this.close()
+    try {
+      this.#emitError(err, true)
+    } finally {
+      await this.close()
+    }
   }
 
-  async #reopen() {
-    if (this.#userClosed || !this.#autoReopen) return
+  #reopen() {
+    if (this.#userClosed || !this.#autoReopen) return Promise.resolve()
     if (this.#reopenLoop) return this.#reopenLoop
 
-    this.#reopenLoop = (async () => {
+    const loop = (async () => {
       try {
-        this.#port.stopData()
+        this.#stopData()
         await this.#port.close().catch(() => {})
-        this.#closing = null
 
         while (this.#autoReopen && !this.#userClosed) {
           this.emit('reconnecting')
-          await delay(this.#reopenDelayMs)
+          if (this.#userClosed) return
+          await this.#sleep(this.#reopenDelayMs)
+          if (this.#userClosed) return
           try {
             this.#port = native.open(this.#path, this.#baudRate, this.#nativeOptions)
+            if (this.#reopenLoop === loop) this.#reopenLoop = null
             this.emit('reopen')
-            if (this.listenerCount('data') > 0) this.#startData()
+            this.#syncDataLoop()
             return
           } catch (err) {
-            this.emit('error', err)
+            this.#emitError(err, false)
           }
         }
       } finally {
-        this.#reopenLoop = null
+        if (this.#reopenLoop === loop) this.#reopenLoop = null
       }
     })()
 
-    return this.#reopenLoop
+    this.#reopenLoop = loop
+    return loop
   }
 
   async #whenReady() {
@@ -101,63 +178,80 @@ class SerialPort extends EventEmitter {
   }
 
   async #withReopen(run) {
-    await this.#whenReady()
-    try {
-      return await run()
-    } catch (err) {
-      if (this.#userClosed || isPortClosed(err)) throw err
-      if (!this.#autoReopen) throw err
-      await this.#onIoError(err)
+    while (true) {
       await this.#whenReady()
-      return run()
+      const port = this.#port
+      try {
+        return await run(port)
+      } catch (err) {
+        if (this.#userClosed || isNonIoError(err)) throw err
+        if (!this.#autoReopen) throw err
+        if (isPortClosed(err)) {
+          if (this.#reopenLoop || port !== this.#port) continue
+          throw err
+        }
+        await this.#onIoError(err)
+      }
     }
   }
 
   write(data) {
-    return this.#withReopen(() => this.#port.write(data))
+    return this.#withReopen((port) => port.write(data))
   }
 
   read(maxLen) {
-    return this.#withReopen(() => this.#port.read(maxLen))
+    if (this.#userClosed) return Promise.reject(new Error('port closed'))
+    if (this.listenerCount('data') > 0) {
+      return Promise.reject(Object.assign(new Error("port has 'data' listeners"), { code: 'InvalidArg' }))
+    }
+    return this.#withReopen((port) => {
+      if (this.listenerCount('data') > 0) {
+        return Promise.reject(Object.assign(new Error("port has 'data' listeners"), { code: 'InvalidArg' }))
+      }
+      return port.read(maxLen)
+    })
   }
 
   close() {
     this.#userClosed = true
-    if (this.#reopenLoop) {
-      const loop = this.#reopenLoop
-      this.#reopenLoop = null
-      return loop
-        .catch(() => {})
-        .then(() => this.#closePort())
-    }
-    return this.#closePort()
-  }
-
-  #closePort() {
-    this.#closing ??= this.#port.close().then(() => {
+    this.#cancelDelay?.()
+    this.#closePromise ??= (async () => {
+      if (this.#reopenLoop) {
+        await this.#reopenLoop.catch(() => {})
+      }
+      this.#stopData()
+      await this.#port.close()
       this.emit('close')
-    })
-    return this.#closing
+    })()
+    return this.#closePromise
   }
 
   async *[Symbol.asyncIterator]() {
-    while (!this.#userClosed) yield await this.read()
+    while (!this.#userClosed) {
+      try {
+        yield await this.read()
+      } catch (err) {
+        if (this.#userClosed && isPortClosed(err)) return
+        throw err
+      }
+    }
   }
 }
 
-function open(path, baudRate, options = {}) {
+function open(path, baudRate, options) {
   const {
     autoReopen = false,
     reopenDelayMs = DEFAULT_REOPEN_DELAY_MS,
     ...nativeOptions
-  } = options
+  } = options ?? {}
+  const parsedDelay = reopenDelayMs == null ? DEFAULT_REOPEN_DELAY_MS : Number(reopenDelayMs)
   const port = native.open(path, baudRate, nativeOptions)
   return new SerialPort(port, {
     path,
     baudRate,
     nativeOptions,
     autoReopen: Boolean(autoReopen),
-    reopenDelayMs: Math.max(0, Number(reopenDelayMs) || DEFAULT_REOPEN_DELAY_MS),
+    reopenDelayMs: Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : DEFAULT_REOPEN_DELAY_MS,
   })
 }
 

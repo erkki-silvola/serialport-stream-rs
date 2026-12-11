@@ -45,6 +45,7 @@ export interface OpenOptions {
   flowControl?: 'none' | 'software' | 'hardware'
   dtrOnOpen?: boolean
   clear?: 'input' | 'output' | 'all'
+  exclusive?: boolean
 }
 
 export declare const enum Parity {

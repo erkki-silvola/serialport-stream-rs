@@ -17,12 +17,18 @@ if (!path || !baud) {
 
 console.log(`Opening ${path} @ ${baud} baud`)
 const port = open(path, Number(baud), { dtrOnOpen: true, autoReopen: reopen, reopenDelayMs: 500 })
+if (reopen) {
+  port.on('error', (err) => console.error(`io error: ${err.message}`))
+  port.on('disconnect', (err) => console.log(`disconnect: ${err.message}`))
+  port.on('reconnecting', () => console.log('reconnecting…'))
+  port.on('reopen', () => console.log('reopened'))
+}
 
 let stopping = false
 process.on('SIGINT', () => {
   console.log('\nCtrl+C — exiting')
   stopping = true
-  port.close()
+  void port.close()
 })
 
 console.log('Read / write with Promise read() + write()')
@@ -38,6 +44,8 @@ while (!stopping) {
     console.log(`received ${data.length} bytes: ${hex(data)}`)
   } catch (e) {
     if (stopping || e.message === 'port closed') break
+    console.error(`io error: ${e.message}`)
+    break
   }
 }
 await port.close()

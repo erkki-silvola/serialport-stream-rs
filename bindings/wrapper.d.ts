@@ -23,7 +23,7 @@ export declare class SerialPort extends EventEmitter implements AsyncIterable<Bu
   read(maxLen?: number | null): Promise<Buffer>
   /** Stops pending operations, closes the port, and emits `'close'` once. Disables `autoReopen`. */
   close(): Promise<void>
-  [Symbol.asyncIterator](): AsyncGenerator<Buffer, never, unknown>
+  [Symbol.asyncIterator](): AsyncGenerator<Buffer, void, unknown>
 
   on(event: 'data', listener: (data: Buffer) => void): this
   on(event: 'error', listener: (err: Error) => void): this
@@ -38,6 +38,7 @@ export declare class SerialPort extends EventEmitter implements AsyncIterable<Bu
   once(event: 'reconnecting', listener: () => void): this
   once(event: 'reopen', listener: () => void): this
   once(event: 'close', listener: () => void): this
+  once(event: string | symbol, listener: (...args: any[]) => void): this
   off(event: 'data', listener: (data: Buffer) => void): this
   off(event: 'error', listener: (err: Error) => void): this
   off(event: 'disconnect', listener: (err: Error) => void): this

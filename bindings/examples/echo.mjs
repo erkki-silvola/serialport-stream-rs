@@ -11,11 +11,11 @@ if (!path) {
 }
 
 const port = open(path, Number(baud))
-process.on('SIGINT', () => port.close())
+process.on('SIGINT', () => void port.close())
 
-await port.write(Buffer.from(message))
 try {
+  await port.write(Buffer.from(message))
   for await (const chunk of port) process.stdout.write(chunk)
-} catch (e) {
-  if (e.message !== 'port closed') throw e
+} finally {
+  await port.close()
 }

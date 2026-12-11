@@ -38,12 +38,12 @@ The first `'data'` listener starts the receive loop, and removing the last one s
 
 | Item | Description |
 | --- | --- |
-| `open(path, baudRate, options?)` | Opens the port. Options: `dataBits` (5-8), `parity` (`'none'`, `'odd'`, `'even'`), `stopBits` (1, 2), `flowControl` (`'none'`, `'software'`, `'hardware'`), `dtrOnOpen`, `clear` (`'input'`, `'output'`, `'all'`). Optional `autoReopen` (retry after I/O failure) and `reopenDelayMs` (default 500). |
+| `open(path, baudRate, options?)` | Opens the port. Options: `dataBits` (5-8), `parity` (`'none'`, `'odd'`, `'even'`), `stopBits` (1, 2), `flowControl` (`'none'`, `'software'`, `'hardware'`), `dtrOnOpen`, `clear` (`'input'`, `'output'`, `'all'`), `exclusive`. Optional `autoReopen` (retry after I/O failure) and `reopenDelayMs` (default 500). |
 | `write(data)` | Writes all bytes and resolves after they are transmitted. |
 | `read(maxLen?)` | Resolves with the next received bytes. |
-| `close()` | Rejects pending operations with `port closed`, releases the port, and emits `'close'`. |
+| `close()` | Rejects pending operations with `port closed` (`for await` ends cleanly), releases the port, and emits `'close'`. |
 | `'data'` event | Each received chunk, as a `Buffer`. |
-| `'error'` event | I/O or reopen failure. With `autoReopen`, the port stays open and retries unless reopen gives up. |
+| `'error'` event | I/O or reopen failure. With `autoReopen`, emitted only if a listener is attached, and the port keeps retrying until reopened or `close()` is called. |
 | `'disconnect'` event | Link lost (`autoReopen` only). |
 | `'reconnecting'` event | Between reopen attempts (`autoReopen`). |
 | `'reopen'` event | Port opened again after a disconnect. |

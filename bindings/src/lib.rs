@@ -151,14 +151,25 @@ async fn until_closed<T>(
 
 #[napi]
 impl SerialPort {
-    /// Writes all bytes and waits until they are transmitted.
+    /// Writes all bytes to the port. Call `flush()` to wait until they are transmitted.
     #[napi]
     pub async fn write(&self, data: Buffer) -> Result<()> {
         let writer = self.writer.clone();
         until_closed(self.closed.subscribe(), async move {
             let mut guard = writer.lock().await;
             let w = guard.as_mut().ok_or_else(closed_err)?;
-            w.write_all(&data).await.map_err(io_err)?;
+            w.write_all(&data).await.map_err(io_err)
+        })
+        .await
+    }
+
+    /// Waits until all written bytes are transmitted.
+    #[napi]
+    pub async fn flush(&self) -> Result<()> {
+        let writer = self.writer.clone();
+        until_closed(self.closed.subscribe(), async move {
+            let mut guard = writer.lock().await;
+            let w = guard.as_mut().ok_or_else(closed_err)?;
             w.flush().await.map_err(io_err)
         })
         .await

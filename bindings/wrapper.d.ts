@@ -17,8 +17,10 @@ export declare function open(path: string, baudRate: number, options?: OpenOptio
  */
 export declare class SerialPort extends EventEmitter implements AsyncIterable<Buffer> {
   private constructor()
-  /** Writes all bytes and waits until they are transmitted. */
+  /** Writes all bytes to the port. Call `flush()` to wait until they are transmitted. */
   write(data: Buffer): Promise<void>
+  /** Waits until all written bytes are transmitted. */
+  flush(): Promise<void>
   /** Resolves with the next received bytes, at most `maxLen`. */
   read(maxLen?: number | null): Promise<Buffer>
   /** Stops pending operations, closes the port, and emits `'close'` once. Disables `autoReopen`. */

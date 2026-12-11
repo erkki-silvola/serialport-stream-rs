@@ -39,6 +39,7 @@ const hex = (buf) => `[${[...buf].map((b) => b.toString(16).toUpperCase().padSta
 while (!stopping) {
   try {
     await port.write(WRITE_PAYLOAD)
+    await port.flush()
     console.log(`payload ${hex(WRITE_PAYLOAD)} written and flushed`)
     const data = await port.read(256)
     console.log(`received ${data.length} bytes: ${hex(data)}`)

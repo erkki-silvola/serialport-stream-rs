@@ -11,8 +11,10 @@ export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-was
 
 /** Native port handle; `wrapper.js` exposes it as an EventEmitter-based `SerialPort`. */
 export declare class SerialPort {
-  /** Writes all bytes and waits until they are transmitted. */
+  /** Writes all bytes to the port. Call `flush()` to wait until they are transmitted. */
   write(data: Buffer): Promise<void>
+  /** Waits until all written bytes are transmitted. */
+  flush(): Promise<void>
   /** Resolves with the next received bytes, at most `maxLen` (default 256). */
   read(maxLen?: number | undefined | null): Promise<Buffer>
   /** Starts the receive loop, calling `callback(err, data)` per chunk until stopped, closed, or failed. */

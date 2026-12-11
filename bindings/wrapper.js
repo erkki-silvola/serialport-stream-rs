@@ -199,6 +199,10 @@ class SerialPort extends EventEmitter {
     return this.#withReopen((port) => port.write(data))
   }
 
+  flush() {
+    return this.#withReopen((port) => port.flush())
+  }
+
   read(maxLen) {
     if (this.#userClosed) return Promise.reject(new Error('port closed'))
     if (this.listenerCount('data') > 0) {

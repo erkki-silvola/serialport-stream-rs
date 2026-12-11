@@ -39,7 +39,8 @@ The first `'data'` listener starts the receive loop, and removing the last one s
 | Item | Description |
 | --- | --- |
 | `open(path, baudRate, options?)` | Opens the port. Options: `dataBits` (5-8), `parity` (`'none'`, `'odd'`, `'even'`), `stopBits` (1, 2), `flowControl` (`'none'`, `'software'`, `'hardware'`), `dtrOnOpen`, `clear` (`'input'`, `'output'`, `'all'`), `exclusive`. Optional `autoReopen` (retry after I/O failure) and `reopenDelayMs` (default 500). |
-| `write(data)` | Writes all bytes and resolves after they are transmitted. |
+| `write(data)` | Writes all bytes to the port. Call `flush()` to wait until they are transmitted. |
+| `flush()` | Waits until all written bytes are transmitted. |
 | `read(maxLen?)` | Resolves with the next received bytes. |
 | `close()` | Rejects pending operations with `port closed` (`for await` ends cleanly), releases the port, and emits `'close'`. |
 | `'data'` event | Each received chunk, as a `Buffer`. |

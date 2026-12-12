@@ -178,7 +178,9 @@ pub fn configure_port(handle: HANDLE, builder: &SerialPortStreamBuilder) -> io::
     apply_line_settings(&mut dcb, builder);
     set_dcb(handle, dcb)?;
 
-    set_data_terminal_ready(handle, builder.dtr_on_open)?;
+    if builder.dtr_on_open {
+        let _ = set_data_terminal_ready(handle);
+    }
     Ok(())
 }
 
@@ -188,9 +190,9 @@ pub fn set_baud_rate(handle: HANDLE, baud_rate: u32) -> io::Result<()> {
     set_dcb(handle, dcb)
 }
 
-fn set_data_terminal_ready(handle: HANDLE, state: bool) -> io::Result<()> {
-    let func = if state { SETDTR } else { CLRDTR };
-    if unsafe { EscapeCommFunction(handle, func) } != 0 {
+fn set_data_terminal_ready(handle: HANDLE) -> io::Result<()> {
+    // SAFETY: `handle` is an open COM port handle for the duration of the call.
+    if unsafe { EscapeCommFunction(handle, SETDTR) } != 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())

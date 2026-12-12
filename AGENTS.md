@@ -40,7 +40,7 @@ Default features are empty. Test and doc with `--all-features` when touching eit
 
 - Match existing style: compact code, minimal comments (no narration in function bodies).
 - Public items in `lib.rs` get brief `///` docs; avoid duplicating README/platform tables in rustdoc.
-- Errors: `std::io::Result` at the boundary; no `.unwrap()` in library code.
+- Errors: `std::io::Result` at the boundary; do not `.unwrap()` fallible I/O or user input. `.unwrap()`, `.expect()`, and `assert!` are fine for validating expected behaviour (invariants that must hold).
 - Do not add trivial unit tests; examples and manual serial hardware cover integration behavior.
 - User-facing usage belongs in `README.md`; crate-level `//!` stays short.
 

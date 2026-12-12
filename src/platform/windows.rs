@@ -524,6 +524,8 @@ impl PlatformRead {
                                 return Ok(());
                             }
                             _ => {
+                                // this should never happen so could also panic here
+                                cancel_overlapped(handle, event_overlapped.as_mut_ptr());
                                 return Err(io::Error::last_os_error());
                             }
                         }

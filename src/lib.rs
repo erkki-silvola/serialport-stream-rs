@@ -106,7 +106,7 @@ pub struct SerialPortStreamBuilder {
     pub(crate) dtr_on_open: bool,
     pub(crate) clear_buffer: Option<ClearBuffer>,
     pub(crate) exclusive: bool,
-    pub(crate) cache_log_threshold: Option<usize>,
+    pub(crate) cache_log_threshold: usize,
 }
 
 impl SerialPortStreamBuilder {
@@ -200,7 +200,7 @@ impl SerialPortStreamBuilder {
     /// Default: 1024 when this method is not called. Has no effect unless both features are enabled.
     #[must_use]
     pub fn cache_log_threshold(mut self, bytes_count: usize) -> Self {
-        self.cache_log_threshold = Some(bytes_count);
+        self.cache_log_threshold = bytes_count;
         self
     }
 
@@ -212,9 +212,7 @@ impl SerialPortStreamBuilder {
         #[cfg(feature = "stream")]
         let read_inner = Arc::new(EventsInnerRead::new());
         #[cfg(feature = "stream")]
-        let cache_log_threshold = self
-            .cache_log_threshold
-            .unwrap_or(CACHE_LOG_THRESHOLD_DEFAULT);
+        let cache_log_threshold = self.cache_log_threshold;
         let (read, write, settings) = PlatformStream::build(
             self,
             #[cfg(feature = "stream")]
@@ -252,7 +250,7 @@ pub fn new<'a>(
         dtr_on_open: false,
         clear_buffer: None,
         exclusive: false,
-        cache_log_threshold: None,
+        cache_log_threshold: CACHE_LOG_THRESHOLD_DEFAULT,
     }
 }
 

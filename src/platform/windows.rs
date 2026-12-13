@@ -524,7 +524,7 @@ impl PlatformRead {
                                 return Ok(());
                             }
                             _ => {
-                                return Err(io::Error::last_os_error());
+                                panic!("Unexpected event in receive_events");
                             }
                         }
                     } else {
@@ -706,16 +706,15 @@ fn read_available(
     } == FALSE
     {
         if unsafe { GetLastError() } == ERROR_IO_PENDING {
-            match unsafe { WaitForSingleObject(overlapped.event(), INFINITE) } {
-                WAIT_OBJECT_0 => {
-                    if unsafe {
-                        GetOverlappedResult(handle, overlapped.as_mut_ptr(), &mut bytes_read, TRUE)
-                    } == FALSE
-                    {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                _ => return Err(io::Error::last_os_error()),
+            assert_eq!(
+                unsafe { WaitForSingleObject(overlapped.event(), INFINITE) },
+                WAIT_OBJECT_0
+            );
+            if unsafe {
+                GetOverlappedResult(handle, overlapped.as_mut_ptr(), &mut bytes_read, TRUE)
+            } == FALSE
+            {
+                return Err(io::Error::last_os_error());
             }
         } else {
             return Err(io::Error::last_os_error());

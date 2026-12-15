@@ -694,31 +694,24 @@ fn read_available(
     buf: &mut [u8],
 ) -> io::Result<usize> {
     overlapped.reset()?;
-    let mut bytes_read: u32 = 0;
     if unsafe {
         ReadFile(
             handle,
             buf.as_mut_ptr() as *mut _,
             buf.len() as u32,
-            &mut bytes_read,
+            ptr::null_mut(),
             overlapped.as_mut_ptr(),
         )
     } == FALSE
+        && unsafe { GetLastError() } != ERROR_IO_PENDING
     {
-        if unsafe { GetLastError() } == ERROR_IO_PENDING {
-            assert_eq!(
-                unsafe { WaitForSingleObject(overlapped.event(), INFINITE) },
-                WAIT_OBJECT_0
-            );
-            if unsafe {
-                GetOverlappedResult(handle, overlapped.as_mut_ptr(), &mut bytes_read, TRUE)
-            } == FALSE
-            {
-                return Err(io::Error::last_os_error());
-            }
-        } else {
-            return Err(io::Error::last_os_error());
-        }
+        return Err(io::Error::last_os_error());
+    }
+    let mut bytes_read: u32 = 0;
+    if unsafe { GetOverlappedResult(handle, overlapped.as_mut_ptr(), &mut bytes_read, TRUE) }
+        == FALSE
+    {
+        return Err(io::Error::last_os_error());
     }
     Ok(bytes_read as usize)
 }

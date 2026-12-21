@@ -44,9 +44,9 @@ while (!stopping) {
     const data = await port.read(256)
     console.log(`received ${data.length} bytes: ${hex(data)}`)
   } catch (e) {
-    if (stopping || e.message === 'port closed') break
+    if (stopping) break
     console.error(`io error: ${e.message}`)
-    break
+    if (!reopen) break
   }
 }
 await port.close()

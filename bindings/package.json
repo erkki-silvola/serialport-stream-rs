@@ -11,7 +11,7 @@
   "keywords": ["serialport", "serial", "uart", "napi-rs"],
   "main": "wrapper.js",
   "types": "wrapper.d.ts",
-  "files": ["wrapper.js", "wrapper.d.ts", "index.js", "index.d.ts", "*.node"],
+  "files": ["wrapper.js", "wrapper.d.ts", "index.js", "index.d.ts"],
   "engines": {
     "node": ">= 16"
   },
@@ -29,7 +29,10 @@
   },
   "scripts": {
     "build": "napi build --platform --release",
-    "build:debug": "napi build --platform"
+    "build:debug": "napi build --platform",
+    "artifacts": "napi artifacts",
+    "prepublishOnly": "napi pre-publish -t npm",
+    "version": "napi version"
   },
   "devDependencies": {
     "@napi-rs/cli": "^3.10.12"

@@ -15,14 +15,25 @@ export declare class SerialPort {
   write(data: Buffer): Promise<void>
   /** Waits until all written bytes are transmitted. */
   flush(): Promise<void>
-  /** Resolves with the next received bytes, at most `maxLen` (default 256). */
+  /**
+   * Resolves with the next received bytes, at most `maxLen` (default 256).
+   * Rejects if `startData` is called before bytes arrive.
+   */
   read(maxLen?: number | undefined | null): Promise<Buffer>
-  /** Starts the receive loop, calling `callback(err, data)` per chunk until stopped, closed, or failed. */
+  /** Sets the baud rate on the open port; other line settings stay unchanged. */
+  setBaudRate(baudRate: number): void
+  /**
+   * Starts the receive loop, calling `callback(err, data)` per chunk until stopped, closed, or failed.
+   * Pending `read()` calls reject.
+   */
   startData(callback: (err: Error | null, data: Buffer) => void): void
   /** Stops the receive loop; unread bytes stay buffered for `read()` or a later `startData`. */
   stopData(): void
-  /** Stops pending operations and closes the port. Further calls reject with "port closed". */
-  close(): Promise<void>
+  /**
+   * Rejects pending operations, waits up to `flushTimeoutMs` (default 1000, `0` skips) for written
+   * bytes to be transmitted, then closes the port. Further calls reject with "port closed".
+   */
+  close(flushTimeoutMs?: number | undefined | null): Promise<void>
 }
 
 export declare const enum ClearBuffer {

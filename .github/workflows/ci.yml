@@ -47,6 +47,9 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npx napi build --platform
+      - name: Generated bindings are up to date
+        if: matrix.os == 'ubuntu-latest'
+        run: git diff --exit-code -- index.js index.d.ts
       - run: cargo clippy -p serialport-stream-rs -- -D warnings
       - run: node -e "const m = require('./wrapper.js'); if (typeof m.open !== 'function') process.exit(1)"
 

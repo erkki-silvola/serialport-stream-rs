@@ -469,14 +469,19 @@ impl PlatformRead {
         let mut read_overlapped = Overlapped::new()?;
         let mut buffer = Vec::with_capacity(1024);
 
-        Self::purge_pending_data(handle, &read_inner, &mut read_overlapped, &mut buffer)?;
-
         loop {
             match unsafe { WaitForSingleObject(abort_event.raw(), 0) } {
                 WAIT_OBJECT_0 => {
                     return Ok(());
                 }
                 WAIT_TIMEOUT => {
+                    Self::purge_pending_data(
+                        handle,
+                        &read_inner,
+                        &mut read_overlapped,
+                        &mut buffer,
+                    )?;
+
                     event_overlapped.reset()?;
                     let mut mask: u32 = 0;
 
@@ -511,12 +516,6 @@ impl PlatformRead {
                                     let msg = io::Error::last_os_error().to_string();
                                     return Err(std::io::Error::other(msg));
                                 }
-                                Self::purge_pending_data(
-                                    handle,
-                                    &read_inner,
-                                    &mut read_overlapped,
-                                    &mut buffer,
-                                )?;
                                 continue;
                             }
                             val if val == WAIT_OBJECT_0 + 1 => {

@@ -211,7 +211,7 @@ impl SerialPortStreamBuilder {
     pub fn open(self) -> std::io::Result<SerialPortStream> {
         #[cfg(feature = "stream")]
         let read_inner = Arc::new(EventsInnerRead::new());
-        #[cfg(feature = "stream")]
+        #[cfg(all(feature = "stream", feature = "tracing"))]
         let cache_log_threshold = self.cache_log_threshold;
         let (read, write, settings) = PlatformStream::build(
             self,
@@ -223,7 +223,7 @@ impl SerialPortStreamBuilder {
                 platform: read,
                 #[cfg(feature = "stream")]
                 read_inner,
-                #[cfg(feature = "stream")]
+                #[cfg(all(feature = "stream", feature = "tracing"))]
                 cache_log_threshold,
             },
             writer: SerialPortWriter {
@@ -299,7 +299,7 @@ pub struct SerialPortReader {
     platform: PlatformRead,
     #[cfg(feature = "stream")]
     read_inner: Arc<EventsInnerRead>,
-    #[cfg(feature = "stream")]
+    #[cfg(all(feature = "stream", feature = "tracing"))]
     cache_log_threshold: usize,
 }
 

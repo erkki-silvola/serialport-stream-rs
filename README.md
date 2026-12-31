@@ -50,7 +50,19 @@ async fn main() -> std::io::Result<()> {
 }
 ```
 
-Open with [`new(path, baud)`](https://docs.rs/serialport-stream/latest/serialport_stream/fn.new.html), chain `.data_bits`, `.parity`, `.stop_bits`, `.flow_control`, `.dtr_on_open`, `.clear`, `.exclusive`, then `.open()`. [`.split()`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialPortStream.html#method.split) returns read and write halves plus a [`SerialportSettings`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialportSettings.html) handle (e.g. `set_baudrate`) for concurrent read/write tasks.
+Open with [`new(path, baud)`](https://docs.rs/serialport-stream/latest/serialport_stream/fn.new.html), chain `.data_bits`, `.parity`, `.stop_bits`, `.flow_control`, `.dtr_on_open`, `.clear`, `.exclusive`, `.low_latency`, then `.open()`. [`.split()`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialPortStream.html#method.split) returns read and write halves plus a [`SerialportSettings`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialportSettings.html) handle (e.g. `set_baudrate`) for concurrent read/write tasks.
+
+### Low latency
+
+USB serial adapters and their drivers can hold received bytes for several milliseconds before delivering them. `.low_latency(true)` asks the driver to deliver them sooner, at the cost of more frequent wakeups.
+
+| Platform | Effect |
+| --- | --- |
+| Linux | Sets `ASYNC_LOW_LATENCY`; can stay set on the device after the port is closed |
+| macOS | Sets the receive latency to 1 µs (`IOSSDATALAT`) |
+| Windows | None; if the adapter has a latency timer, change it in the driver settings |
+
+This is best effort: `.open()` succeeds even if the driver rejects the request. Enable the `tracing` feature to log a rejection.
 
 ### Write behavior
 

@@ -106,6 +106,7 @@ pub struct SerialPortStreamBuilder {
     pub(crate) dtr_on_open: bool,
     pub(crate) clear_buffer: Option<ClearBuffer>,
     pub(crate) exclusive: bool,
+    pub(crate) low_latency: bool,
     pub(crate) cache_log_threshold: usize,
 }
 
@@ -194,6 +195,19 @@ impl SerialPortStreamBuilder {
         self
     }
 
+    /// Asks the driver to deliver received bytes with minimal delay (`ASYNC_LOW_LATENCY` on Linux,
+    /// `IOSSDATALAT` on macOS, no effect on Windows).
+    ///
+    /// Best effort: [`open`](Self::open) succeeds even if the driver rejects the request. On Linux
+    /// the setting can outlive the port, and `false` leaves the driver's current setting unchanged.
+    ///
+    /// Default: `false`
+    #[must_use]
+    pub fn low_latency(mut self, low_latency: bool) -> Self {
+        self.low_latency = low_latency;
+        self
+    }
+
     /// Minimum receive-FIFO length (bytes) before a `tracing` info event is emitted after
     /// [`AsyncRead`] takes a partial drain (`stream` and `tracing` features).
     ///
@@ -250,6 +264,7 @@ pub fn new<'a>(
         dtr_on_open: false,
         clear_buffer: None,
         exclusive: false,
+        low_latency: false,
         cache_log_threshold: CACHE_LOG_THRESHOLD_DEFAULT,
     }
 }

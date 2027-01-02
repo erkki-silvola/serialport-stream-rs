@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+##### Added
+
+* [`SerialPortStreamBuilder::low_latency`](https://docs.rs/serialport-stream/latest/serialport_stream/struct.SerialPortStreamBuilder.html#method.low_latency) to request minimal receive delay from the driver (`ASYNC_LOW_LATENCY` on Linux, `IOSSDATALAT` on macOS, no effect on Windows).
+
 ## [0.5.5] - 2026-12-08
 
 ##### Added

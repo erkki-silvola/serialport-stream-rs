@@ -29,6 +29,40 @@ type Termios = libc::termios;
 
 #[cfg(target_os = "macos")]
 const IOSSIOSPEED: libc::c_ulong = 0x8004_5402;
+#[cfg(target_os = "macos")]
+const IOSSDATALAT: libc::c_ulong = 0x8008_5400;
+
+#[cfg(target_os = "linux")]
+const ASYNC_LOW_LATENCY: libc::c_int = 1 << 13;
+
+// `struct serial_struct` from linux/serial.h, not provided by libc.
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct SerialStruct {
+    type_: libc::c_int,
+    line: libc::c_int,
+    port: libc::c_uint,
+    irq: libc::c_int,
+    flags: libc::c_int,
+    xmit_fifo_size: libc::c_int,
+    custom_divisor: libc::c_int,
+    baud_base: libc::c_int,
+    close_delay: libc::c_ushort,
+    io_type: libc::c_char,
+    reserved_char: [libc::c_char; 1],
+    hub6: libc::c_int,
+    closing_wait: libc::c_ushort,
+    closing_wait2: libc::c_ushort,
+    iomem_base: *mut libc::c_uchar,
+    iomem_reg_shift: libc::c_ushort,
+    port_high: libc::c_uint,
+    iomap_base: libc::c_ulong,
+}
+
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+const _: () = assert!(std::mem::size_of::<SerialStruct>() == 72);
+#[cfg(all(target_os = "linux", target_pointer_width = "32"))]
+const _: () = assert!(std::mem::size_of::<SerialStruct>() == 60);
 
 pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
     let path = Path::new(&builder.path);
@@ -59,6 +93,13 @@ pub fn open_port(builder: &SerialPortStreamBuilder) -> io::Result<OwnedFd> {
     Errno::result(unsafe { libc::tcsetattr(raw, libc::TCSANOW, &termios) })?;
 
     apply_line_settings(fd.as_fd(), builder)?;
+
+    if builder.low_latency {
+        if let Err(_err) = set_low_latency(fd.as_fd()) {
+            #[cfg(feature = "tracing")]
+            tracing::warn!(error = %_err, "low latency mode not applied");
+        }
+    }
 
     if builder.baud_rate > 0 && builder.dtr_on_open {
         let _ = set_data_terminal_ready(fd.as_fd());
@@ -201,6 +242,33 @@ fn set_stop_bits(termios: &mut Termios, stop_bits: StopBits) {
         StopBits::One => termios.c_cflag &= !libc::CSTOPB,
         StopBits::Two => termios.c_cflag |= libc::CSTOPB,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn set_low_latency(fd: BorrowedFd<'_>) -> io::Result<()> {
+    let raw = fd.as_raw_fd();
+    let mut serial = MaybeUninit::<SerialStruct>::zeroed();
+    // SAFETY: `fd` is open and `serial` matches the kernel's `serial_struct` layout; the kernel only
+    // accesses it during the call.
+    Errno::result(unsafe { libc::ioctl(raw, libc::TIOCGSERIAL, serial.as_mut_ptr()) })?;
+    // SAFETY: all-zero bytes are a valid `SerialStruct`, and the ioctl succeeded.
+    let mut serial = unsafe { serial.assume_init() };
+    if serial.flags & ASYNC_LOW_LATENCY != 0 {
+        return Ok(());
+    }
+    serial.flags |= ASYNC_LOW_LATENCY;
+    // SAFETY: as above, `serial` is only read during the call.
+    Errno::result(unsafe { libc::ioctl(raw, libc::TIOCSSERIAL, &serial) })?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn set_low_latency(fd: BorrowedFd<'_>) -> io::Result<()> {
+    // 0 selects the driver default (256 / 3 character times), so 1 is the minimum.
+    let micros: libc::c_ulong = 1;
+    // SAFETY: `fd` is open and `micros` is only read during the call.
+    Errno::result(unsafe { libc::ioctl(fd.as_raw_fd(), IOSSDATALAT, &micros) })?;
+    Ok(())
 }
 
 fn set_data_terminal_ready(fd: BorrowedFd<'_>) -> io::Result<()> {

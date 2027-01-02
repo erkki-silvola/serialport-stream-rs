@@ -62,6 +62,7 @@ async fn main() -> Result<()> {
     let stream = new(port_name, baud_rate)
         .dtr_on_open(true)
         .exclusive(true)
+        .low_latency(true)
         .open()?;
     let (mut reader, mut writer, _) = stream.split();
 
